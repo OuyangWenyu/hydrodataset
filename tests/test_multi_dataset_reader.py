@@ -39,6 +39,34 @@ def test_constructor_s3_source():
 # ── ID collection ─────────────────────────────────────────────────────
 
 
+@pytest.fixture
+def local_id_sources(tmp_path, monkeypatch):
+    """Keep ID-cache unit tests independent of large AquaFetch downloads."""
+    import aqua_fetch
+    from hydrodataset.configs import settings
+
+    config = tmp_path / "hydro_setting.yml"
+    config.write_text(json.dumps({
+        "storage": {"local": {"root": str(tmp_path)}, "cache": str(tmp_path)}
+    }))
+    monkeypatch.setattr(settings, "DEFAULT_SETTING_PATH", config)
+    (tmp_path / "Bull/attributes").mkdir(parents=True)
+    flow = tmp_path / "Bull/timeseries/timeseries/csv/streamflow"
+    flow.mkdir(parents=True)
+    (flow / "streamflow_10004.csv").touch()
+    (tmp_path / "Simbi/03_SIMBI_ATTRIBUTE/01_CLIMATIC_SIGNATURE/02_DAILY").mkdir(
+        parents=True
+    )
+    daily = tmp_path / "Simbi/00_SIMBI_OBSERVED_DATA/02_DAILY_STREAMFLOW"
+    daily.mkdir(parents=True)
+    (daily / "Q_001.csv").touch()
+    for reader in (aqua_fetch.Bull, aqua_fetch.Simbi):
+        monkeypatch.setattr(reader, "__init__", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(aqua_fetch.Bull, "stations", lambda self: ["BULL_10004"])
+    monkeypatch.setattr(aqua_fetch.Simbi, "stations", lambda self: ["001"])
+
+
+@pytest.mark.usefixtures("local_id_sources")
 def test_collect_all_ids_caches(tmp_path):
     reader = MultiDatasetReader(
         cache_dir=str(tmp_path), datasets=["simbi"]
@@ -55,6 +83,7 @@ def test_collect_all_ids_caches(tmp_path):
     assert cache_file.exists()
 
 
+@pytest.mark.usefixtures("local_id_sources")
 def test_collect_all_ids_force_refresh(tmp_path):
     reader = MultiDatasetReader(
         cache_dir=str(tmp_path), datasets=["simbi"]
@@ -67,6 +96,7 @@ def test_collect_all_ids_force_refresh(tmp_path):
 # ── Deduplication ─────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("local_id_sources")
 def test_get_global_unique_ids_no_duplicates():
     reader = MultiDatasetReader(datasets=["bull", "simbi"])
     unique, dup = reader.get_global_unique_ids()

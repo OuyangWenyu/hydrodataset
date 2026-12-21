@@ -4,8 +4,20 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from aqua_fetch import Bull
+from aqua_fetch import Bull as _AquaBull
 from hydrodataset import HydroDataset, StandardVariable
+
+
+class Bull(_AquaBull):
+    """Respect the wrapping reader's explicit download flag."""
+
+    def __init__(self, *args, download=True, **kwargs):
+        self._allow_download = download
+        super().__init__(*args, **kwargs)
+
+    def _download(self, *args, **kwargs):
+        if self._allow_download:
+            return super()._download(*args, **kwargs)
 
 
 class BULL(HydroDataset):
@@ -33,8 +45,20 @@ class BULL(HydroDataset):
         super().__init__(uri)
         self.region = region
         self.download = download
-        if not str(uri).startswith("s3://"):
-            self.aqua_fetch = Bull(uri)
+        if not self._is_cloud() and (download or self.is_data_ready()):
+            self.aqua_fetch = Bull(uri, download=download)
+
+    def is_data_ready(self):
+        """Check for extracted local files without calling AquaFetch."""
+        if self._is_cloud():
+            raise NotImplementedError("Only local layout checks are supported")
+        flow = self.data_source_dir / self._Q_REL
+        return (self.data_source_dir / self._ATTR_REL).is_dir() and any(flow.glob("streamflow_*"))
+
+    def download_data_source(self):
+        if self._is_cloud():
+            raise NotImplementedError("Download requires local storage")
+        self.aqua_fetch = Bull(str(self.data_source_dir), download=True)
 
     # OSS dataset folder + relative paths (ftype="csv")
     _ATTR_REL = "Bull/attributes"
@@ -108,6 +132,8 @@ class BULL(HydroDataset):
                 for n in names if n.startswith("streamflow_")
             )
             return np.array(ids)
+        if not hasattr(self, "aqua_fetch"):
+            raise FileNotFoundError(f"Missing local Bull data under {self.data_source_dir}")
         return super().read_object_ids()
 
     def cache_attributes_to_zarr(self) -> None:

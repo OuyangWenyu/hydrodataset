@@ -4,8 +4,20 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from aqua_fetch import Simbi
+from aqua_fetch import Simbi as _AquaSimbi
 from hydrodataset import HydroDataset, StandardVariable
+
+
+class Simbi(_AquaSimbi):
+    """Respect the wrapping reader's explicit download flag."""
+
+    def __init__(self, *args, download=True, **kwargs):
+        self._allow_download = download
+        super().__init__(*args, **kwargs)
+
+    def _download(self, *args, **kwargs):
+        if self._allow_download:
+            return super()._download(*args, **kwargs)
 
 
 class simbi(HydroDataset):
@@ -80,8 +92,20 @@ class simbi(HydroDataset):
         self.region = region
         self.download = download
         # aqua_fetch only supports local paths
-        if not str(uri).startswith("s3://"):
-            self.aqua_fetch = Simbi(uri)
+        if not self._is_cloud() and (download or self.is_data_ready()):
+            self.aqua_fetch = Simbi(uri, download=download)
+
+    def is_data_ready(self):
+        """Check for extracted local files without calling AquaFetch."""
+        if self._is_cloud():
+            raise NotImplementedError("Only local layout checks are supported")
+        flow = self.data_source_dir / self._Q_REL
+        return (self.data_source_dir / self._DAILY_REL).is_dir() and flow.is_dir() and any(flow.iterdir())
+
+    def download_data_source(self):
+        if self._is_cloud():
+            raise NotImplementedError("Download requires local storage")
+        self.aqua_fetch = Simbi(str(self.data_source_dir), download=True)
 
     def read_object_ids(self) -> np.ndarray:
         """Station IDs: the 24 catchments with boundary + static data.
@@ -99,6 +123,8 @@ class simbi(HydroDataset):
                 idx = pd.read_csv(fh, index_col=0).index
             ids = sorted(str(i).split("-")[1] for i in idx)
             return np.array(ids)
+        if not hasattr(self, "aqua_fetch"):
+            raise FileNotFoundError(f"Missing local Simbi data under {self.data_source_dir}")
         return super().read_object_ids()
 
     def cache_attributes_to_zarr(self) -> None:

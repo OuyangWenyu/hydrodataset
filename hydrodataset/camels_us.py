@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -41,6 +42,12 @@ class CAMELS_US(_AquaFetchCAMELS_US):
         'basin_timeseries_v1p2_modelOutput_maurer.zip': 'https://zenodo.org/records/15529996/files/',
         'basin_timeseries_v1p2_modelOutput_nldas.zip': 'https://zenodo.org/records/15529996/files/',
     }
+
+    def __init__(self, *args, download=True, **kwargs):
+        if not download:
+            # AquaFetch iterates self.url from its constructor, even for reads.
+            self.url = {}
+        super().__init__(*args, **kwargs)
 
     def _read_stn_dyn(self, stn: str):
         """
@@ -119,21 +126,66 @@ class CamelsUs(HydroDataset):
     """
 
     def __init__(
-        self, uri: str, region: Optional[str] = None, download: bool = False
+        self, uri: str, region: Optional[str] = None, download: bool = False, *, cache_path=None
     ) -> None:
         """Initialize CAMELS_US dataset.
 
         Args:
             uri: Path to the data directory. This is where the data will be stored.
             region: Geographic region identifier (optional, defaults to US).
-            download: Whether to download data automatically (not used, handled by aqua_fetch).
+            download: Explicitly allow AquaFetch to fetch missing files.
+            cache_path: Optional directory for this asset’s NetCDF files.
         """
-        super().__init__(uri)
+        if not str(uri).startswith("s3://") and Path(uri).name == "CAMELS_US":
+            uri = Path(uri).parent
+        super().__init__(uri, cache_path=cache_path)
+        self._explicit_cache = cache_path is not None
         self.region = "US" if region is None else region
 
-        # aqua_fetch only supports local paths
-        if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_US(uri)
+        self._aqua_fetch = None
+        if download:
+            self.download_data_source()
+
+    @property
+    def aqua_fetch(self):
+        if self._is_cloud():
+            raise AttributeError("AquaFetch requires a local CAMELS_US directory")
+        if self._aqua_fetch is None:
+            self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=False)
+        return self._aqua_fetch
+
+    @aqua_fetch.setter
+    def aqua_fetch(self, value):
+        self._aqua_fetch = value
+
+    def download_data_source(self):
+        """Explicitly fetch missing CAMELS-US files to local storage."""
+        if self._is_cloud():
+            raise NotImplementedError("Download requires local storage")
+        self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=True)
+
+    def is_data_ready(self):
+        """Check local raw layout or an explicitly bound cache, without fetching."""
+        if self._is_cloud():
+            raise NotImplementedError("Only local CAMELS-US readiness is supported")
+        root = self.data_source_dir / "CAMELS_US"
+        raw = root / "basin_timeseries_v1p2_metForcing_obsFlow" / "basin_dataset_public_v1p2"
+        if (root / "camels_topo.txt").is_file() or (root / "static_features.csv").is_file():
+            forcing = raw / "basin_mean_forcing" / "daymet"
+            for obs in (raw / "usgs_streamflow").glob("*/*_streamflow_qc.txt"):
+                station = obs.name.split("_", 1)[0]
+                if (forcing / obs.parent.name / f"{station}_lump_cida_forcing_leap.txt").is_file():
+                    return True
+        if not self._explicit_cache:
+            return False
+        try:
+            with xr.open_dataset(self.cache_dir / self._timeseries_cache_filename) as ts, \
+                    xr.open_dataset(self.cache_dir / self._attributes_cache_filename) as attrs:
+                return bool(ts.sizes.get("time") and ts.sizes.get("basin")
+                            and attrs.sizes.get("basin") and ts.data_vars and attrs.data_vars
+                            and ts.indexes["basin"].intersection(attrs.indexes["basin"]).size)
+        except (OSError, ValueError, KeyError):
+            return False
 
     @property
     def _attributes_cache_filename(self):
@@ -175,6 +227,9 @@ class CamelsUs(HydroDataset):
             ]
         else:
             flow_dir = os.path.join(uri, *flow_suffix.split("/"))
+            if self._explicit_cache and not os.path.isdir(flow_dir):
+                with xr.open_dataset(self.cache_dir / self._timeseries_cache_filename) as ts:
+                    return np.sort(ts["basin"].values.astype(str))
             stns = [
                 fname.split("_")[0]
                 for huc in os.listdir(flow_dir)
