@@ -8,6 +8,7 @@ built-in ``READER_ALIASES`` / ``_DEFAULT_REGISTRY`` instead of the removed
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -81,9 +82,12 @@ class MultiDatasetReader:
         Results are written to a JSON cache in *cache_dir* so subsequent
         calls (without *force_refresh*) return instantly.
         """
-        if self._id_cache_file.exists() and not force_refresh:
-            print(f"Loading IDs from cache: {self._id_cache_file}")
-            return json.loads(self._id_cache_file.read_text())
+        cacheable = self.source == "local"
+        if cacheable and self._id_cache_file.exists() and not force_refresh:
+            cached = json.loads(self._id_cache_file.read_text())
+            if set(cached) == set(self.datasets) and all(cached.values()):
+                print(f"Loading IDs from cache: {self._id_cache_file}")
+                return cached
 
         print("Collecting station IDs from datasets...")
         id_mapping: Dict[str, List[str]] = {}
@@ -98,8 +102,10 @@ class MultiDatasetReader:
                 print(f"  Error loading {dataset_id}: {e}")
                 id_mapping[dataset_id] = []
 
-        self._id_cache_file.write_text(json.dumps(id_mapping, indent=2))
-        print(f"\nSaved to: {self._id_cache_file}")
+        # Do not let a missing local asset poison later reads.
+        if cacheable and all(id_mapping.values()):
+            self._id_cache_file.write_text(json.dumps(id_mapping, indent=2))
+            print(f"\nSaved to: {self._id_cache_file}")
         return id_mapping
 
     def get_global_unique_ids(self, id_mapping: Optional[Dict[str, List[str]]] = None):
@@ -151,9 +157,12 @@ class MultiDatasetReader:
 
         If a station ID appears in multiple datasets, data from every
         source is returned — keys use the ``id@dataset`` form to avoid
-        collisions.
+        collisions. For the default request, select the supported subset
+        of streamflow, precipitation and mean temperature per reader.
+        Explicit requests are passed through unchanged.
         """
-        if variables is None:
+        defaults = variables is None
+        if defaults:
             variables = [
                 StandardVariable.STREAMFLOW,
                 StandardVariable.PRECIPITATION,
@@ -178,10 +187,17 @@ class MultiDatasetReader:
             print(f"\nReading data from {dataset_id} " f"for {len(ids)} stations...")
             try:
                 ds = self._get_dataset(dataset_id)
+                selected = variables
+                if defaults and hasattr(ds, "get_available_dynamic_features"):
+                    supported = ds.get_available_dynamic_features()
+                    if isinstance(supported, Mapping) and supported:
+                        selected = [var for var in variables if var in supported]
+                        if not selected:
+                            raise ValueError("No default variables available. Specify variables.")
                 ts_data = ds.read_ts_xrdataset(
                     gage_id_lst=ids,
                     t_range=t_range,
-                    var_lst=variables,
+                    var_lst=selected,
                 )
                 for sid in ids:
                     key = f"{sid}@{dataset_id}"
