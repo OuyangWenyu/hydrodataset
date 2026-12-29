@@ -32,6 +32,24 @@ Timeseries variables available (varies by dataset):
 
 ## Usage
 
+### Versioned cloud reads
+
+```python
+from hydrodataset import open_dataset
+
+ds = open_dataset(
+    "camels_us",
+    source="cloud",
+    release="2026.12.0",
+    read_only=True,
+)
+print(ds.release_id, ds.manifest)
+basin_ids = ds.read_object_ids()
+```
+
+The release layout and manifest/current-pointer scheme are described in
+[Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-camels-us-cloud-reads).
+
 ### Basic Usage
 
 ```python

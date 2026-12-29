@@ -26,6 +26,14 @@
 -   Added native `CAMELS-PE` support via `CamelsPe`, wrapping
     `aqua_fetch.CAMELS_PE` (introduced in aqua-fetch 1.1.0).
 
+-   `CamelsUs` now supports immutable, versioned cloud Zarr releases under
+    `s3://<bucket>/zarr/camels_us/releases/<release_id>/` with `manifest.json`,
+    `current.json` and `basins.json`. `open_dataset("camels_us",
+    source="cloud", release="...", read_only=True)` pins a release, reads
+    station ids from the Zarr coordinate and never generates, deletes or
+    overwrites data. The manifest records upstream/schema/hydrodataset/
+    aqua-fetch versions, git state and timestamps.
+
 **Improvements**:
 
 -   `resolve_data_path` refactored into focused private helpers
@@ -60,15 +68,17 @@
     - LamaHCE converts the `-999` discharge sentinel to NaN in the cloud
       cache and labels pressure as `hPa`.
     - CAMELS-SE and CAMELS-DE standardized names now match the cached
-      variables (`airtemp_c_mean`, `water_level_obs`).
+      variables (`airtemp_c_mean`, `water_level_obs`); CAMELS-DE water level is
+      labelled `cm`, matching its source documentation.
     - CAMELS-DK converts EPSG:25832 gauge coordinates to WGS84 and `catch_area`
       from m² to km² in both the local attribute cache (now
       `camels_dk_v2_attributes.nc`) and cloud Zarr.
     - EStreams exposes surface pressure as `sp_mean`; HYSETS, EStreams and
       CAMELSH no longer reference stale radiation names in cloud Zarr.
     - CAMELS-PE attributes store missing object values as empty strings, not
-      the literal `"nan"`; CAMELS-US vapor pressure is labelled `Pa` and its
-      unimplemented `maurer`/`nldas` sources were removed.
+      the literal `"nan"`; CAMELS-US vapor pressure is labelled `Pa`, SWE is
+      labelled `mm`, and its unimplemented `maurer`/`nldas` sources were
+      removed.
     - CAMELSH cloud attributes are restricted to the 5767 hourly stations,
       its hourly time axis includes the last 23 hours of 2024-12-31, and its
       chunk size was reduced; HYSETS cloud time series includes all 20 native

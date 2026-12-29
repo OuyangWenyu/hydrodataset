@@ -145,16 +145,34 @@ s3://<bucket>/zarr/{dataset}_timeseries.zarr
 s3://<bucket>/zarr/{dataset}_attributes.zarr
 ```
 
-They are generated automatically on first read and use consolidated metadata (`.zmetadata`).
+CAMELS-US uses the release-aware layout instead:
+
+```
+s3://<bucket>/zarr/camels_us/releases/<release_id>/attributes.zarr
+s3://<bucket>/zarr/camels_us/releases/<release_id>/timeseries.zarr
+s3://<bucket>/zarr/camels_us/releases/<release_id>/manifest.json
+s3://<bucket>/zarr/camels_us/current.json
+```
+
+Legacy flat stores use consolidated metadata (`.zmetadata`). The versioned
+release layout records provenance in `manifest.json` and is selected with
+`release=...` or `current.json`.
 
 ### Can I use cloud reads with a read-only OSS account?
 
-Not yet guaranteed. Cloud reads are not strictly read-only: if a Zarr group is
-missing or invalid, the read path can automatically call `cache_*_to_zarr()`,
-and may remove an existing target prefix before rebuilding it. Passing
-`download=False` does not disable this behavior. Use writable credentials for
-cache generation, pre-build the Zarr stores first, or wait for the read-only,
-version-pinned cloud API tracked in issue #34.
+For CAMELS-US, use an explicit release and `read_only=True`:
+
+```python
+ds = open_dataset(
+    "camels_us", source="cloud", release="2026.12.0", read_only=True
+)
+```
+
+In this mode a missing Zarr group raises `ReleaseNotReadyError`; station ids
+come from the release Zarr and no download, generation, deletion or fallback
+to another release is performed. Other readers are not yet release-aware:
+their cloud reads can still generate a missing Zarr store, so use writable
+credentials for cache generation or pre-build those stores.
 
 ### The first cloud read is slow. Is this normal?
 

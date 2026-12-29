@@ -66,7 +66,9 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- Readers access raw data directly on OSS via s3fs and cache analysis-ready data as Zarr stores at `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata). Missing Zarr stores are generated automatically on first read.
+- Release-aware readers (currently `CamelsUs`, the first milestone of issue #34) publish immutable releases under `s3://<bucket>/zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer.
+- Other readers still use the legacy flat stores `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata).
+- Legacy cloud reads generate a missing Zarr store automatically on first read. A `read_only=True` instance never generates, deletes or overwrites anything.
 
 ```python
 from hydrodataset import resolve_data_path, open_dataset
@@ -84,6 +86,78 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
     var_lst=["streamflow"],
 )
 ```
+
+### Versioned and strictly read-only CAMELS-US cloud reads
+
+CAMELS-US supports the release layout agreed in issue #34. A release is
+identified by an immutable, human-readable `release_id` (for example
+`2026.12.0`); software and dataset provenance live in `manifest.json`:
+
+```text
+s3://<bucket>/zarr/camels_us/
+├── current.json
+└── releases/
+    └── 2026.12.0/
+        ├── manifest.json
+        ├── basins.json
+        ├── attributes.zarr
+        └── timeseries.zarr
+```
+
+`current.json` stores only `{"release_id": "..."}` and is used when no explicit
+`release` is passed. Production and reproducible runs should pin the release:
+
+```python
+from hydrodataset import open_dataset
+
+ds = open_dataset(
+    "camels_us",
+    source="cloud",
+    release="2026.12.0",
+    read_only=True,
+)
+
+ids = ds.read_object_ids()          # read from the release Zarr coordinate
+print(ds.release_id, ds.manifest)   # resolved version and provenance
+area = ds.read_attr_xrdataset(gage_id_lst=ids[:5], var_lst=["area"])
+ts = ds.read_ts_xrdataset(
+    gage_id_lst=ids[:5],
+    t_range=["1990-01-01", "1995-12-31"],
+    var_lst=["streamflow", "precipitation"],
+)
+```
+
+With `read_only=True` or an explicit `release`, missing Zarr groups raise
+`ReleaseNotReadyError`; the reader never falls back to another release, never
+downloads raw data and never creates/deletes objects. Station ids are read
+from the release's `basin` coordinate, so no raw-directory permission is
+needed.
+
+To publish a new release explicitly, use a writable instance with an explicit
+`release` value:
+
+```python
+ds = open_dataset("camels_us", source="cloud", release="2026.12.0")
+ds.cache_attributes_to_zarr()
+ds.cache_timeseries_to_zarr()
+```
+
+`manifest.json` records `dataset`, `release_id`, `upstream_version`,
+`schema_version`, `hydrodataset_version`, `aqua_fetch_version`, `git_commit`,
+`git_dirty`, `created_at`, `attributes`, `timeseries`, `basin_index` and an
+optional `checksum`. `basins.json` is the station index. If no current release
+exists and `release` is omitted, the first publication uses the current UTC
+month as `YYYY.MM.0` (override with `HYDRODATASET_RELEASE_ID`); republishing
+once `current.json` exists requires passing an explicit release id.
+
+## Release-aware cloud Zarr layout
+
+The release helpers live in `hydrodataset.configs.release`. The base
+`HydroDataset` exposes `release_id` and `manifest` properties and accepts
+`release`, `read_only` and optional `storage_options` (S3 connection/bucket
+settings). `CamelsUs` is the first wrapper enabling this layout; its
+`cache_*_to_zarr` methods update `manifest.json` and `current.json`. Other
+wrappers retain the legacy flat layout until migrated.
 
 The CLI exposes the same `--source` switch:
 
@@ -103,8 +177,9 @@ hydrodataset info camels_us --source cloud
     method; if the target prefix already exists it may be removed first. This
     happens independently of the wrapper's `download` flag. Use writable
     credentials for cache generation, or pre-build the Zarr stores before
-    granting read-only access. A version-pinned, strictly read-only cloud API
-    is tracked in issue #34.
+    granting read-only access. For CAMELS-US, pass an explicit `release` and
+    `read_only=True` to guarantee that a read cannot write or switch versions;
+    the broader issue #34 read-only API is still under development.
 
 ### Current dataset versions and time scales
 
@@ -392,7 +467,12 @@ ts_data = ds.read_ts_xrdataset(...)  # May take minutes
 ts_data = ds.read_ts_xrdataset(...)  # Instant!
 ```
 
-With `source="cloud"`, the same cache is stored as Zarr on OSS (`s3://<bucket>/zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`) and generated automatically on first read; delete those Zarr stores on the bucket to force regeneration.
+With `source="cloud"`, the same cache is stored as Zarr on OSS. CAMELS-US uses
+the release layout (`s3://<bucket>/zarr/camels_us/releases/<release_id>/`);
+other datasets currently use the legacy flat layout
+(`s3://<bucket>/zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`).
+Legacy readers generate a missing store automatically on first read; a
+version-pinned CAMELS-US instance with `read_only=True` does not.
 
 ### Cloud Zarr Caches
 
@@ -403,9 +483,11 @@ s3://<bucket>/zarr/{dataset}_timeseries.zarr
 s3://<bucket>/zarr/{dataset}_attributes.zarr
 ```
 
-They are generated automatically on first read and stored with consolidated
-metadata (`.zmetadata`), so subsequent reads only fetch the chunks they need.
-To force regeneration, delete the corresponding `.zarr` store on the bucket.
+They are stored with consolidated metadata (`.zmetadata`), so subsequent reads
+only fetch the chunks they need. Legacy flat stores are generated automatically
+on first read; release-aware CAMELS-US stores are published explicitly and
+selected by `release_id` (see [Versioned and strictly read-only CAMELS-US cloud
+reads](#versioned-and-strictly-read-only-camels-us-cloud-reads)).
 
 #### The `cache_*_to_zarr` methods
 

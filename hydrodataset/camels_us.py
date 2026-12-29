@@ -9,6 +9,7 @@ from tqdm import tqdm
 
 from aqua_fetch import CAMELS_US as _AquaFetchCAMELS_US
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.configs.release import ReleaseError, ReleaseNotReadyError
 
 # Import SEP constant for file path separators
 try:
@@ -132,8 +133,21 @@ class CamelsUs(HydroDataset):
     It also includes custom logic to read the PET variable from model output files.
     """
 
+    _use_release_versioning = True
+    _dataset_id = "camels_us"
+    _upstream_version = "v1.2"
+    _zarr_schema_version = 2
+
     def __init__(
-        self, uri: str, region: Optional[str] = None, download: bool = False, *, cache_path=None
+        self,
+        uri: str,
+        region: Optional[str] = None,
+        download: bool = False,
+        *,
+        cache_path=None,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
     ) -> None:
         """Initialize CAMELS_US dataset.
 
@@ -145,7 +159,13 @@ class CamelsUs(HydroDataset):
         """
         if not str(uri).startswith("s3://") and Path(uri).name == "CAMELS_US":
             uri = Path(uri).parent
-        super().__init__(uri, cache_path=cache_path)
+        super().__init__(
+            uri,
+            cache_path=cache_path,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+        )
         self._explicit_cache = cache_path is not None
         self.region = "US" if region is None else region
 
@@ -171,6 +191,8 @@ class CamelsUs(HydroDataset):
         """Explicitly fetch missing CAMELS-US files to local storage."""
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
+        if self.read_only:
+            raise PermissionError("read-only dataset instances cannot download data")
         self._aqua_fetch = CAMELS_US(
             str(self.data_source_dir), download=True, to_netcdf=False
         )
@@ -178,7 +200,18 @@ class CamelsUs(HydroDataset):
     def is_data_ready(self):
         """Check local raw layout or an explicitly bound cache, without fetching."""
         if self._is_cloud():
-            raise NotImplementedError("Only local CAMELS-US readiness is supported")
+            # Read-only cloud readiness only inspects the published Zarr
+            # coordinate; it never creates, deletes or downloads anything.
+            try:
+                for zarr_name in (
+                    self._attributes_cache_filename.replace(".nc", ".zarr"),
+                    self._timeseries_cache_filename.replace(".nc", ".zarr"),
+                ):
+                    if self._read_cloud_zarr_object_ids(zarr_name) is not None:
+                        return True
+            except ReleaseError:
+                return False
+            return False
         root = self.data_source_dir / "CAMELS_US"
         raw = root / "basin_timeseries_v1p2_metForcing_obsFlow" / "basin_dataset_public_v1p2"
         if (root / "camels_topo.txt").is_file() or (root / "static_features.csv").is_file():
@@ -221,6 +254,24 @@ class CamelsUs(HydroDataset):
         _exclude = {"06775500", "06846500", "09535100"}
 
         if self._is_cloud():
+            if self._use_release_versioning:
+                # With an explicit release (or read-only mode) station ids must
+                # come from the published Zarr itself: callers may have no
+                # permission on the raw USGS streamflow directory.
+                for zarr_name in (
+                    self._attributes_cache_filename.replace(".nc", ".zarr"),
+                    self._timeseries_cache_filename.replace(".nc", ".zarr"),
+                ):
+                    ids = self._read_cloud_zarr_object_ids(zarr_name)
+                    if ids is not None:
+                        return np.sort(
+                            np.array([s for s in ids if s not in _exclude])
+                        )
+                if self.read_only or self.release is not None:
+                    raise ReleaseNotReadyError(
+                        "No readable release Zarr is available to list "
+                        f"CAMELS-US stations (release={self.release!r})"
+                    )
             fs = self._make_s3fs()
             flow_dir = f"{uri}/{flow_suffix}"
 
@@ -454,7 +505,7 @@ class CamelsUs(HydroDataset):
         }, inplace=True)
         static.columns = self._clean_feature_names(static.columns)
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
 
         import zarr
         ids = static.index.tolist()
@@ -471,6 +522,7 @@ class CamelsUs(HydroDataset):
         root.attrs["coordinates"] = "basin"
         self._write_zarr_units(root, "static")
         zarr.consolidate_metadata(root.store)
+        self._update_release_metadata("attributes", stations=ids)
         print(f"Attributes zarr written to: {out}")
 
     def cache_timeseries_to_zarr(self) -> None:
@@ -637,7 +689,7 @@ class CamelsUs(HydroDataset):
 
         import zarr
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
 
         for name, da in ds_vars.items():
@@ -666,6 +718,7 @@ class CamelsUs(HydroDataset):
             if name in list(root.array_keys()):
                 root[name].attrs["units"] = "mm/day"
         zarr.consolidate_metadata(root.store)
+        self._update_release_metadata("timeseries", stations=stations)
         print(f"Timeseries zarr written to: {out}")
 
     _subclass_static_definitions = {
@@ -739,7 +792,8 @@ class CamelsUs(HydroDataset):
         StandardVariable.SNOW_WATER_EQUIVALENT: {
             "default_source": "daymet",
             "sources": {
-                "daymet": {"specific_name": "swe_mm", "unit": "mm/day"},
+                # Daymet header is "swe(mm)"; it is a state, not a daily rate.
+                "daymet": {"specific_name": "swe_mm", "unit": "mm"},
             },
         },
         StandardVariable.VAPOR_PRESSURE: {

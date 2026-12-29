@@ -313,7 +313,7 @@ ds.read_ts_xrdataset(...)                     # Read timeseries
 
 First access processes and caches data; all subsequent reads are instant:
 - **Local**: NetCDF files such as `{dataset}_timeseries.nc` / `{dataset}_attributes.nc` (some datasets add a version or time-step suffix)
-- **Cloud**: Zarr stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` (with consolidated metadata; updated dataset wrappers may use versioned names such as `camels_ch_v0.9_*` or `camels_nz_v5_d_*`)
+- **Cloud**: Zarr stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` (legacy flat layout; updated dataset wrappers may use versioned names such as `camels_ch_v0.9_*` or `camels_nz_v5_d_*`), or immutable CAMELS-US releases under `zarr/camels_us/releases/<release_id>/` selected with `release=...` and `current.json`
 - Configured via `~/hydro_setting.yml` (`storage.cache` locally, `storage.s3` for cloud)
 
 ### 🔄 Standardized Variable Names

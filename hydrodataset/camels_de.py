@@ -210,7 +210,8 @@ class CamelsDe(HydroDataset):
         StandardVariable.WATER_LEVEL: {
             "default_source": "federal",
             "sources": {
-                "federal": {"specific_name": "water_level_obs", "unit": "m"},
+                # CAMELS_DE Data Description: observed daily water level is in cm.
+                "federal": {"specific_name": "water_level_obs", "unit": "cm"},
             },
         },
         StandardVariable.PRECIPITATION: {
