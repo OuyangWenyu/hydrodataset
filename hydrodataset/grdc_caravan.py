@@ -8,6 +8,12 @@ from tqdm import tqdm
 
 from aqua_fetch import GRDCCaravan
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
 
 
 class GrdcCaravan(HydroDataset):
@@ -686,8 +692,11 @@ class GrdcCaravan(HydroDataset):
         rename_map = {}
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
             mapping_info = self._dynamic_variable_mapping[std_name]
             is_explicit_source = sources and std_name in sources
@@ -704,8 +713,11 @@ class GrdcCaravan(HydroDataset):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
                 target_vars_to_fetch.append(actual_var_name)
@@ -715,22 +727,21 @@ class GrdcCaravan(HydroDataset):
         import glob
 
         batch_pattern = str(self.cache_dir / "batch*_grdc_caravan_timeseries.nc")
-        batch_files = sorted(glob.glob(batch_pattern))
-        if not batch_files:
-            print("No batch cache files found, starting cache creation...")
-            self.cache_timeseries_xrdataset()
-            batch_files = sorted(glob.glob(batch_pattern))
-            if not batch_files:
-                raise FileNotFoundError("Cache creation failed, no batch files found")
+        batch_files = self._ensure_local_batch_files(
+            batch_pattern, generator=self.cache_timeseries_xrdataset
+        )
 
         if gage_id_lst is None:
             gage_id_lst = self.read_object_ids().tolist()
         gage_id_lst = [str(gid) for gid in gage_id_lst]
 
         relevant_datasets = []
+        opened_any = False
+        batch_errors = []
         for batch_file in batch_files:
             try:
                 ds_batch = xr.open_dataset(batch_file)
+                opened_any = True
                 batch_basins = [str(b) for b in ds_batch.basin.values]
                 common_basins = list(set(gage_id_lst) & set(batch_basins))
                 if common_basins:
@@ -739,9 +750,20 @@ class GrdcCaravan(HydroDataset):
                     ]
                     if missing_vars:
                         ds_batch.close()
-                        raise ValueError(
+                        reverse_rename_map = {
+                            actual: standard
+                            for actual, standard in rename_map.items()
+                        }
+                        missing_std = [
+                            reverse_rename_map.get(var, var)
+                            for var in missing_vars
+                        ]
+                        raise VariableNotFoundError(
                             f"Batch {os.path.basename(batch_file)} missing variables: "
-                            f"{missing_vars}"
+                            f"{missing_std}",
+                            missing=missing_std,
+                            dataset=self._release_dataset_id(),
+                            kind="timeseries",
                         )
                     ds_subset = ds_batch[target_vars_to_fetch]
                     ds_selected = ds_subset.sel(
@@ -749,13 +771,32 @@ class GrdcCaravan(HydroDataset):
                     )
                     relevant_datasets.append(ds_selected)
                 ds_batch.close()
+            except VariableNotFoundError:
+                raise
+            except PermissionError as e:
+                raise DatasetPermissionError(
+                    f"Permission denied while reading batch file "
+                    f"{os.path.basename(batch_file)}.",
+                    dataset=self._release_dataset_id(),
+                    operation="reading timeseries batch cache",
+                ) from e
             except Exception as e:
+                batch_errors.append(e)
                 print(f"Failed to read batch file {batch_file}: {e}")
                 continue
 
         if not relevant_datasets:
-            raise ValueError(
-                f"Specified stations not found in any batch files: {gage_id_lst}"
+            if batch_errors and not opened_any:
+                raise DatasetNotReadyError(
+                    "No timeseries batch cache could be opened: "
+                    f"{[os.path.basename(f) for f in batch_files]}.",
+                    dataset=self._release_dataset_id(),
+                ) from batch_errors[0]
+            raise StationNotFoundError(
+                f"Specified stations not found in any batch files: {gage_id_lst}",
+                missing=gage_id_lst,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         if len(relevant_datasets) == 1:
@@ -765,6 +806,15 @@ class GrdcCaravan(HydroDataset):
 
         final_ds = final_ds.rename(rename_map)
         existing_basins = [b for b in gage_id_lst if b in final_ds.basin.values]
+        missing_basins = [b for b in gage_id_lst if b not in existing_basins]
+        if missing_basins:
+            raise StationNotFoundError(
+                "Requested station(s) not found in timeseries data: "
+                f"{missing_basins}",
+                missing=missing_basins,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
+            )
         if existing_basins:
             final_ds = final_ds.sel(basin=existing_basins)
         return final_ds

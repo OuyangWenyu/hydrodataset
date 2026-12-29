@@ -14,6 +14,11 @@ import numpy as np
 from tzfpy import get_tz
 from hydroutils import hydro_file
 from hydrodataset import HydroDataset
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    HydroDatasetError,
+    VariableNotFoundError,
+)
 from hydrodataset.hydro_dataset import StandardVariable
 
 
@@ -1189,15 +1194,59 @@ class Caravan(HydroDataset):
         file_path = self.cache_dir.joinpath(self._attributes_cache_filename)
 
         if not os.path.isfile(file_path):
-            self.cache_attributes_xrdataset()
+            try:
+                self.cache_attributes_xrdataset()
+            except HydroDatasetError:
+                raise
+            except Exception as exc:
+                self._raise_if_permission_denied(
+                    exc, "generating local attribute cache"
+                )
+                if isinstance(exc, (FileNotFoundError, OSError)):
+                    raise DatasetNotReadyError(
+                        f"Local attributes cache is not available at {file_path}.",
+                        dataset=self._release_dataset_id(),
+                        store=str(file_path),
+                    ) from exc
+                raise
 
         # Open the dataset
-        ds = xr.open_dataset(file_path)
+        try:
+            ds = xr.open_dataset(file_path)
+        except FileNotFoundError as exc:
+            raise DatasetNotReadyError(
+                f"Local attributes cache is not available at {file_path}.",
+                dataset=self._release_dataset_id(),
+                store=str(file_path),
+            ) from exc
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, "reading local attribute cache")
+            if isinstance(exc, OSError):
+                raise DatasetNotReadyError(
+                    f"Local attributes cache could not be opened at {file_path}.",
+                    dataset=self._release_dataset_id(),
+                    store=str(file_path),
+                ) from exc
+            raise
+
+        missing_vars = [
+            var for var in (var_lst or []) if var not in ds.data_vars
+        ]
+        if missing_vars:
+            raise VariableNotFoundError(
+                "The following variables are missing from the attribute cache: "
+                f"{missing_vars}",
+                missing=missing_vars,
+                dataset=self._release_dataset_id(),
+                kind="attributes",
+            )
 
         # Select the basins
         if gage_id_lst is not None:
-            gage_id_lst = [str(gid) for gid in gage_id_lst]
-            ds = ds.sel(basin=gage_id_lst)
+            valid_gages = self._select_requested_basins(
+                ds, gage_id_lst, kind="attributes"
+            )
+            ds = ds.sel(basin=valid_gages)
 
         # If relevant columns (attributes) are specified, select them
         if var_lst:
@@ -1222,32 +1271,84 @@ class Caravan(HydroDataset):
             # _timeseries_cache_filename is a glob pattern for local batches)
             import zarr as _zarr
 
-            out, opts = self._zarr_path_and_opts("caravan_timeseries.zarr")
             try:
-                return xr.open_zarr(out, storage_options=opts, consolidated=False,
-                                    mask_and_scale=False)
-            except _zarr.errors.GroupNotFoundError:
-                _fs = self._make_s3fs()
-                _raw = out.removeprefix("s3://")
-                if _fs.exists(_raw):
-                    _fs.rm(_raw, recursive=True)
-                self.cache_timeseries_to_zarr()
-                return xr.open_zarr(out, storage_options=opts, consolidated=False,
-                                    mask_and_scale=False)
+                out, opts = self._zarr_path_and_opts("caravan_timeseries.zarr")
+                try:
+                    return xr.open_zarr(
+                        out,
+                        storage_options=opts,
+                        consolidated=False,
+                        mask_and_scale=False,
+                    )
+                except (_zarr.errors.GroupNotFoundError, FileNotFoundError):
+                    _fs = self._make_s3fs()
+                    _raw = out.removeprefix("s3://")
+                    if _fs.exists(_raw):
+                        _fs.rm(_raw, recursive=True)
+                    self.cache_timeseries_to_zarr()
+                    return xr.open_zarr(
+                        out,
+                        storage_options=opts,
+                        consolidated=False,
+                        mask_and_scale=False,
+                    )
+            except HydroDatasetError:
+                raise
+            except Exception as exc:
+                self._raise_if_permission_denied(
+                    exc, "reading cloud timeseries Zarr"
+                )
+                if isinstance(exc, (FileNotFoundError, OSError)):
+                    raise DatasetNotReadyError(
+                        "Cloud timeseries Zarr is not available for Caravan.",
+                        dataset=self._release_dataset_id(),
+                    ) from exc
+                raise
         file_paths = sorted(glob.glob(self._timeseries_cache_filename))
         if len(file_paths) == 0:
-            self.cache_timeseries_xrdataset(checkregion="all")
+            try:
+                self.cache_timeseries_xrdataset(checkregion="all")
+            except HydroDatasetError:
+                raise
+            except Exception as exc:
+                self._raise_if_permission_denied(
+                    exc, "generating local timeseries cache"
+                )
+                if isinstance(exc, (FileNotFoundError, OSError)):
+                    raise DatasetNotReadyError(
+                        "Local timeseries cache could not be generated for Caravan.",
+                        dataset=self._release_dataset_id(),
+                    ) from exc
+                raise
             file_paths = sorted(glob.glob(self._timeseries_cache_filename))
+            if not file_paths:
+                raise DatasetNotReadyError(
+                    "Local timeseries cache is not available for Caravan.",
+                    dataset=self._release_dataset_id(),
+                )
 
         # Open the dataset in a lazy manner using dask
         parallel = kwargs.get("parallel", False)
-        combined_ds = xr.open_mfdataset(
-            file_paths,
-            combine="nested",
-            concat_dim="basin",
-            parallel=parallel,
-        )
-        return combined_ds
+        try:
+            combined_ds = xr.open_mfdataset(
+                file_paths,
+                combine="nested",
+                concat_dim="basin",
+                parallel=parallel,
+            )
+            return combined_ds
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "reading local timeseries cache"
+            )
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    "Local timeseries cache could not be opened for Caravan.",
+                    dataset=self._release_dataset_id(),
+                ) from exc
+            raise
 
     def read_ts_xrdataset(
         self,

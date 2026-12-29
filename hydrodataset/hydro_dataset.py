@@ -28,6 +28,14 @@ from hydrodataset.configs.release import (
     update_release_metadata,
     validate_release_id,
 )
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    HydroDatasetError,
+    StationNotFoundError,
+    VariableNotFoundError,
+    as_permission_error,
+)
 
 # ROOT_DIR and CACHE_DIR globals removed — data_path must be absolute.
 # Use hydrodataset.configs.data_resolver.resolve_data_path() to resolve dataset ids.
@@ -541,6 +549,12 @@ class HydroDataset(ABC):
         Returns:
             An xarray Dataset containing the attribute data for the requested basins,
             with variables named using the standard names.
+
+        Raises:
+            StationNotFoundError: A requested basin is absent from the store.
+            VariableNotFoundError: A requested variable is unknown or absent.
+            DatasetPermissionError: The local cache or S3 store is not readable.
+            DatasetNotReadyError: The cache is missing and could not be prepared.
         """
         if not var_lst:
             return None
@@ -550,8 +564,11 @@ class HydroDataset(ABC):
         rename_map = {}
         for std_name in var_lst:
             if std_name not in self._static_variable_definitions:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard static variable."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard static variable.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="attributes",
                 )
             actual_var_name = self._static_variable_definitions[std_name][
                 "specific_name"
@@ -560,23 +577,33 @@ class HydroDataset(ABC):
             rename_map[actual_var_name] = std_name
 
         # 2. Read data from cache using actual variable names
-        attr_ds = self._load_attr_dataset()
+        try:
+            attr_ds = self._load_attr_dataset()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, "reading attribute data")
+            raise
 
         # 3. Select variables and basins
+        missing_actual = [
+            var for var in target_vars_to_fetch if var not in attr_ds.data_vars
+        ]
+        if missing_actual:
+            missing_std = [rename_map.get(var, var) for var in missing_actual]
+            raise VariableNotFoundError(
+                "The following variables are missing from the attribute cache: "
+                f"{missing_std}",
+                missing=missing_std,
+                dataset=self._release_dataset_id(),
+                kind="attributes",
+            )
+
         ds_subset = attr_ds[target_vars_to_fetch]
         if gage_id_lst is not None:
-            gage_id_lst = [str(gid) for gid in gage_id_lst]
-
-            # Intersect with available basins
-            available_basins = set(ds_subset["basin"].values.astype(str))
-            valid_gages = [g for g in gage_id_lst if str(g) in available_basins]
-            missing_gages = set(gage_id_lst) - set(valid_gages)
-
-            if missing_gages:
-                print(
-                    f"Warning: {len(missing_gages)} requested basins are missing from the attribute cache and will be skipped."
-                )
-
+            valid_gages = self._select_requested_basins(
+                ds_subset, gage_id_lst, kind="attributes"
+            )
             ds_selected = ds_subset.sel(basin=valid_gages)
         else:
             ds_selected = ds_subset
@@ -787,13 +814,28 @@ class HydroDataset(ABC):
         """Read station ids from a cloud Zarr without creating or deleting it."""
         import zarr as _zarr
 
-        out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
-            zarr_name, write=False
-        )
+        try:
+            out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
+                zarr_name, write=False
+            )
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "resolving cloud Zarr location for station ids"
+            )
+            raise
         try:
             ds = self._open_zarr_pref_consolidated(out, opts)
         except (_zarr.errors.GroupNotFoundError, FileNotFoundError):
             return None
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "reading station ids from cloud Zarr"
+            )
+            raise
         try:
             if "basin" not in ds.coords and "basin" not in ds.dims:
                 return None
@@ -821,9 +863,17 @@ class HydroDataset(ABC):
         """Open a cloud Zarr, generating only for non-pinned legacy reads."""
         import zarr as _zarr
 
-        out, opts, release_id, _kind, use_release = self._resolve_zarr_path(
-            zarr_name, write=False
-        )
+        try:
+            out, opts, release_id, _kind, use_release = self._resolve_zarr_path(
+                zarr_name, write=False
+            )
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, f"resolving cloud {kind} Zarr location"
+            )
+            raise
         try:
             return self._open_zarr_pref_consolidated(out, opts)
         except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
@@ -839,14 +889,56 @@ class HydroDataset(ABC):
                     f": {out}"
                 ) from err
             print(f"{kind.capitalize()} zarr not found at {out}, generating...")
-            if kind == "attributes":
-                self.cache_attributes_to_zarr()
-            else:
-                self.cache_timeseries_to_zarr()
+            try:
+                if kind == "attributes":
+                    self.cache_attributes_to_zarr()
+                else:
+                    self.cache_timeseries_to_zarr()
+            except HydroDatasetError:
+                raise
+            except Exception as gen_err:
+                self._raise_if_permission_denied(
+                    gen_err, f"generating cloud {kind} Zarr"
+                )
+                if isinstance(gen_err, (FileNotFoundError, OSError)):
+                    error_cls = (
+                        ReleaseNotReadyError if use_release else DatasetNotReadyError
+                    )
+                    raise error_cls(
+                        f"{kind} Zarr is not ready at {out}; generation failed "
+                        f"({type(gen_err).__name__}).",
+                        dataset=self._release_dataset_id(),
+                        store=out,
+                    ) from gen_err
+                raise
             out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
                 zarr_name, write=False
             )
-            return self._open_zarr_pref_consolidated(out, opts)
+            try:
+                return self._open_zarr_pref_consolidated(out, opts)
+            except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
+                error_cls = (
+                    ReleaseNotReadyError if use_release else DatasetNotReadyError
+                )
+                raise error_cls(
+                    f"{kind} Zarr is not available after generation: {out}",
+                    dataset=self._release_dataset_id(),
+                    store=out,
+                ) from err
+            except HydroDatasetError:
+                raise
+            except Exception as exc:
+                self._raise_if_permission_denied(
+                    exc, f"opening cloud {kind} Zarr"
+                )
+                raise
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, f"opening cloud {kind} Zarr"
+            )
+            raise
 
     def _load_attr_dataset(self) -> xr.Dataset:
         """Load the attributes dataset. Cloud → zarr on OSS; local → NC cache."""
@@ -854,11 +946,12 @@ class HydroDataset(ABC):
             zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
             return self._load_cloud_zarr_or_generate(zarr_name, "attributes")
         attr_cache_file = self.cache_dir.joinpath(self._attributes_cache_filename)
-        try:
-            return xr.open_dataset(attr_cache_file)
-        except FileNotFoundError:
-            self.cache_attributes_xrdataset()
-            return xr.open_dataset(attr_cache_file)
+        return self._open_local_cache(
+            attr_cache_file,
+            kind="attributes",
+            generator=self.cache_attributes_xrdataset,
+            operation="reading local attribute cache",
+        )
 
     def _load_ts_dataset(self, **kwargs):
         """Load the timeseries dataset. Cloud → zarr on OSS; local → NC cache."""
@@ -866,9 +959,125 @@ class HydroDataset(ABC):
             zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
             return self._load_cloud_zarr_or_generate(zarr_name, "timeseries")
         ts_cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
-        if not os.path.isfile(ts_cache_file):
-            self.cache_timeseries_xrdataset()
-        return xr.open_dataset(ts_cache_file)
+        return self._open_local_cache(
+            ts_cache_file,
+            kind="timeseries",
+            generator=lambda: self.cache_timeseries_xrdataset(),
+            operation="reading local timeseries cache",
+        )
+
+    def _raise_if_permission_denied(self, exc: Exception, operation: str) -> None:
+        """Raise a typed permission error if ``exc`` is an ACL/S3 denial."""
+        translated = as_permission_error(
+            exc,
+            dataset=self._release_dataset_id(),
+            operation=operation,
+        )
+        if translated is not None:
+            raise translated from exc
+
+    def _open_local_cache(self, path, *, kind: str, generator, operation: str):
+        """Open a local NC cache, classifying missing/permission failures.
+
+        A missing cache is generated on demand.  If generation fails because
+        the raw data is absent, or if the expected cache still does not exist
+        afterwards, the caller gets ``DatasetNotReadyError``.  Filesystem
+        permission failures get ``DatasetPermissionError``.
+        """
+        try:
+            return xr.open_dataset(path)
+        except FileNotFoundError:
+            pass
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, operation)
+            if isinstance(exc, OSError):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache could not be opened at {path}.",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+        try:
+            generator()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, f"generating local {kind} cache")
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache is not available at {path}; "
+                    f"cache generation failed ({type(exc).__name__}).",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+        try:
+            return xr.open_dataset(path)
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, operation)
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache is not available at {path} after "
+                    "cache generation.",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+    def _select_requested_basins(
+        self, ds: xr.Dataset, gage_id_lst, *, kind: str
+    ) -> list:
+        """Return requested station ids, raising if any are absent."""
+        requested = list(dict.fromkeys(str(gid) for gid in gage_id_lst))
+        available = set(str(value) for value in ds["basin"].values)
+        missing = [gid for gid in requested if gid not in available]
+        if missing:
+            raise StationNotFoundError(
+                f"Requested station(s) not found in {kind} data: {missing}",
+                missing=missing,
+                dataset=self._release_dataset_id(),
+                kind=kind,
+            )
+        return requested
+
+    def _ensure_local_batch_files(self, pattern: str, *, generator) -> list:
+        """Return batch cache files, generating them on first use.
+
+        Missing/failed generation is reported as ``DatasetNotReadyError`` and
+        filesystem permission failures as ``DatasetPermissionError`` instead of
+        leaking a bare ``FileNotFoundError`` from a batch reader.
+        """
+        import glob
+
+        batch_files = sorted(glob.glob(pattern))
+        if batch_files:
+            return batch_files
+
+        print("No batch cache files found, starting cache creation...")
+        try:
+            generator()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "generating local timeseries batch cache"
+            )
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    "Timeseries batch cache could not be generated.",
+                    dataset=self._release_dataset_id(),
+                ) from exc
+            raise
+
+        batch_files = sorted(glob.glob(pattern))
+        if not batch_files:
+            raise DatasetNotReadyError(
+                "Timeseries batch cache is not available after generation.",
+                dataset=self._release_dataset_id(),
+            )
+        return batch_files
 
     def read_ts_xrdataset(
         self,
@@ -878,6 +1087,14 @@ class HydroDataset(ABC):
         sources: dict = None,
         **kwargs,
     ):
+        """Read time series with standardized variable and source names.
+
+        Raises:
+            StationNotFoundError: A requested basin is absent from the store.
+            VariableNotFoundError: A requested variable/source is unavailable.
+            DatasetPermissionError: The local cache or S3 store is not readable.
+            DatasetNotReadyError: The cache/release is missing or not ready.
+        """
         if (
             not hasattr(self, "_dynamic_variable_mapping")
             or not self._dynamic_variable_mapping
@@ -897,8 +1114,11 @@ class HydroDataset(ABC):
 
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
 
             mapping_info = self._dynamic_variable_mapping[std_name]
@@ -919,8 +1139,11 @@ class HydroDataset(ABC):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
 
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
@@ -929,29 +1152,32 @@ class HydroDataset(ABC):
                 rename_map[actual_var_name] = output_name
 
         # Read data from cache using actual variable names
-        ts = self._load_ts_dataset(**kwargs)
+        try:
+            ts = self._load_ts_dataset(**kwargs)
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, "reading timeseries data")
+            raise
         missing_vars = [v for v in target_vars_to_fetch if v not in ts.data_vars]
         if missing_vars:
             # To provide a better error message, map back to standard names
-            reverse_rename_map = {v: k for k, v in rename_map.items()}
-            missing_std_vars = [reverse_rename_map.get(v, v) for v in missing_vars]
-            raise ValueError(
-                f"The following variables are missing from the cache file: {missing_std_vars}"
+            missing_std_vars = [rename_map.get(v, v) for v in missing_vars]
+            raise VariableNotFoundError(
+                "The following variables are missing from the cache file: "
+                f"{missing_std_vars}",
+                missing=missing_std_vars,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         ds_subset = ts[target_vars_to_fetch]
 
-        # Intersect requested gage_id_lst with available basins in the netcdf
-        available_basins = set(ds_subset["basin"].values.astype(str))
-        valid_gages = [g for g in gage_id_lst if str(g) in available_basins]
-        missing_gages = set(gage_id_lst) - set(valid_gages)
-
-        if missing_gages:
-            print(
-                f"Warning: {len(missing_gages)} requested basins are missing from the dataset cache and will be skipped."
-            )
-            # Optional: print first few missing IDs
-            # print(f"Missing IDs: {list(missing_gages)[:10]}...")
+        if gage_id_lst is None:
+            gage_id_lst = [str(gid) for gid in ds_subset["basin"].values]
+        valid_gages = self._select_requested_basins(
+            ds_subset, gage_id_lst, kind="timeseries"
+        )
 
         ds_selected = ds_subset.sel(
             basin=valid_gages, time=slice(t_range[0], t_range[1])

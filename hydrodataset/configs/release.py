@@ -28,6 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
+from hydrodataset.exceptions import DatasetNotReadyError, HydroDatasetError
+
 
 ZARR_SCHEMA_VERSION = 2
 _RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -64,15 +66,15 @@ UPSTREAM_VERSIONS: Dict[str, Optional[str]] = {
 }
 
 
-class ReleaseError(ValueError):
+class ReleaseError(HydroDatasetError, ValueError):
     """Base class for cloud release errors."""
 
 
-class ReleaseNotFoundError(ReleaseError):
+class ReleaseNotFoundError(ReleaseError, DatasetNotReadyError):
     """The requested/current release is not present or not selected."""
 
 
-class ReleaseNotReadyError(ReleaseError):
+class ReleaseNotReadyError(ReleaseError, DatasetNotReadyError):
     """A selected release exists in metadata but its Zarr store is missing."""
 
 

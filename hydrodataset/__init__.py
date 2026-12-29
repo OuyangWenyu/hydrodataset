@@ -33,6 +33,13 @@ from hydrodataset.configs.data_resolver import (
     resolve_data_path,
     open_dataset,
 )
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    HydroDatasetError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
 
 # Legacy constants consumed by the older camels.py / multi_datasets.py modules.
 # They are NOT the authoritative dataset list — use READER_ALIASES /
