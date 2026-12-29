@@ -9,6 +9,8 @@
 - **Region**: Brazil
 - **Module**: `hydrodataset.camels_br`
 - **Class**: `CamelsBr`
+- **Data version**: release 1.2
+- **Time range**: 1980-01-01 to 2024-12-31
 
 ## Features
 
@@ -22,13 +24,17 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available (varies by dataset):
-- Streamflow
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+The 26 dynamic features of release 1.2 use aqua-fetch canonical names after
+lower-casing and removing punctuation. Standardized interface variables include:
+- Streamflow (`m3s` and `mm` sources)
+- Precipitation (`era5land`, `mswep`, `cpc`, `chirps`, `brdwgd` sources)
+- Actual evapotranspiration (`era5land`, `gleam`, `mgb` sources)
+- Potential evapotranspiration (`era5land`, `gleam` sources)
+- Temperature minimum/maximum/mean (`era5land`, `cpc`, `brdwgd` sources)
+- Surface/root-zone soil moisture and four ERA5-Land soil-moisture layers
+
+The canonical `eto_mm_brdwgd` reference evapotranspiration variable is included
+in the cached Zarr/NetCDF data but has no `StandardVariable` wrapper entry.
 
 ## Usage
 
@@ -85,17 +91,16 @@ mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 
 ## Data Sources
 
-The dataset supports multiple data sources for certain variables. Check the class documentation for available sources and use tuple notation to specify:
+The dataset supports multiple data sources for certain variables. Check the
+class documentation for available sources and pass `sources=`:
 
 ```python
 # Request specific data source
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify ERA5-Land source
-        "streamflow"  # Use default source
-    ]
+    var_lst=["precipitation", "streamflow"],
+    sources={"precipitation": "era5land"},  # Specify ERA5-Land source
 )
 ```
 

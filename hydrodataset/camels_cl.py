@@ -32,19 +32,18 @@ class CamelsCl(HydroDataset):
     """
 
     # (folder/file_rel_path, zarr_var_name) –?wide-format TXT per variable
+    _DATA_REL = "CAMELS_CL/CAMELS_CL_v202201/CAMELS_CL_v202201"
     _FILE_MAP = [
-        ("2_CAMELScl_streamflow_m3s/2_CAMELScl_streamflow_m3s.txt",   "q_cms_obs"),
-        ("3_CAMELScl_streamflow_mm/3_CAMELScl_streamflow_mm.txt",     "q_mm_obs"),
-        ("4_CAMELScl_precip_cr2met/4_CAMELScl_precip_cr2met.txt",     "pcp_mm_cr2met"),
-        ("5_CAMELScl_precip_chirps/5_CAMELScl_precip_chirps.txt",     "pcp_mm_chirps"),
-        ("6_CAMELScl_precip_mswep/6_CAMELScl_precip_mswep.txt",       "pcp_mm_mswep"),
-        ("7_CAMELScl_precip_tmpa/7_CAMELScl_precip_tmpa.txt",         "pcp_mm_tmpa"),
-        ("8_CAMELScl_tmin_cr2met/8_CAMELScl_tmin_cr2met.txt",         "airtemp_c_min"),
-        ("9_CAMELScl_tmax_cr2met/9_CAMELScl_tmax_cr2met.txt",         "airtemp_c_max"),
-        ("10_CAMELScl_tmean_cr2met/10_CAMELScl_tmean_cr2met.txt",     "airtemp_c_mean"),
-        ("11_CAMELScl_pet_8d_modis/11_CAMELScl_pet_8d_modis.txt",     "pet_mm_modis"),
-        ("12_CAMELScl_pet_hargreaves/12_CAMELScl_pet_hargreaves.txt", "pet_mm_hargreaves"),
-        ("13_CAMELScl_swe/13_CAMELScl_swe.txt",                       "swe"),
+        ("q_m3s_day.csv",             "q_cms_obs"),
+        ("q_mm_day.csv",              "q_mm_obs"),
+        ("precip_cr2met_mm_day.csv",  "pcp_mm_cr2met"),
+        ("precip_chirps_mm_day.csv",  "pcp_mm_chirps"),
+        ("precip_mswep_mm_day.csv",   "pcp_mm_mswep"),
+        ("precip_tmpa_mm_day.csv",    "pcp_mm_tmpa"),
+        ("tmin_cr2met_C_day.csv",     "airtemp_c_min"),
+        ("tmax_cr2met_C_day.csv",     "airtemp_c_max"),
+        ("tmean_cr2met_C_day.csv",    "airtemp_c_mean"),
+        ("pet_hargreaves_mm_day.csv", "pet_mm_hargreaves"),
     ]
 
     def __init__(
@@ -54,36 +53,44 @@ class CamelsCl(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_CL(uri)
+            self.aqua_fetch = CAMELS_CL(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
-        import json
         uri = str(self.data_source_dir).rstrip("/")
-        rel = "CAMELS_CL/stations.json"
+        rel = f"{self._DATA_REL}/catchment_attributes.csv"
         if self._is_cloud():
             fs = self._make_s3fs()
             with fs.open(f"{uri}/{rel}".removeprefix("s3://")) as fh:
-                ids = json.load(fh)
+                df = pd.read_csv(fh, usecols=["gauge_id"], dtype={"gauge_id": str})
         else:
-            with open(os.path.join(uri, *rel.split("/"))) as fh:
-                ids = json.load(fh)
-        return np.array(sorted(str(i) for i in ids))
+            df = pd.read_csv(
+                os.path.join(uri, *rel.split("/")),
+                usecols=["gauge_id"],
+                dtype={"gauge_id": str},
+            )
+        return np.array(sorted(df["gauge_id"].astype(str).tolist()))
 
     def cache_attributes_to_zarr(self) -> None:
         import zarr
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        attr_path = f"{uri}/CAMELS_CL/1_CAMELScl_attributes/1_CAMELScl_attributes.txt".removeprefix("s3://")
+        attr_path = f"{uri}/{self._DATA_REL}/catchment_attributes.csv".removeprefix("s3://")
         with fs.open(attr_path) as fh:
-            raw = pd.read_csv(fh, sep="\t", index_col=0, dtype=str)
-        # File is transposed: index=attribute names, columns=station IDs
-        static = raw.T.copy()
-        static.index = static.index.str.strip().astype(str)
+            static = pd.read_csv(
+                fh, index_col="gauge_id", dtype={"gauge_id": str},
+                float_precision="round_trip",
+            )
+        static.index = static.index.astype(str)
+        static = static.rename(columns={
+            "mean_slope_perc": "slope_%",
+            "mean_elev": "elev_catch_m",
+            "med_elev": "elev_catch_med_m",
+            "min_elev": "elev_catch_min_m",
+            "max_elev": "elev_catch_max_m",
+            "gauge_lat": "lat",
+            "gauge_lon": "long",
+        })
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"area": "area_km2", "gauge_lat": "lat"})
-        static = static.apply(pd.to_numeric, errors="ignore")
-        # raw attributes only carry per-product p_mean_*; compute the single
-        # p_mean from the precipitation timeseries, matching the local cache
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
@@ -107,13 +114,12 @@ class CamelsCl(HydroDataset):
         import zarr
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        base = f"{uri}/CAMELS_CL"
+        base = f"{uri}/{self._DATA_REL}"
 
         def _read_wide(file_rel):
             path = f"{base}/{file_rel}".removeprefix("s3://")
             with fs.open(path) as fh:
-                df = pd.read_csv(fh, sep="\t", index_col=0, parse_dates=True,
-                                 na_values=[" ", ""], dtype=str)
+                df = pd.read_csv(fh, sep=",", index_col=0, parse_dates=True, dtype=str)
             df.index = pd.to_datetime(df.index)
             df.columns = df.columns.str.strip()
             return df.apply(pd.to_numeric, errors="coerce")
@@ -160,15 +166,15 @@ class CamelsCl(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_cl_attributes.nc"
+        return "camels_cl_v2022_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return "camels_cl_timeseries.nc"
+        return "camels_cl_v2022_timeseries.nc"
 
     @property
     def default_t_range(self):
-        return ["1913-02-15", "2018-03-09"]
+        return ["1900-01-01", "2021-06-22"]
 
     def cache_attributes_xrdataset(self):
         """Override base method to add calculated p_mean from precipitation timeseries.
@@ -242,7 +248,7 @@ class CamelsCl(HydroDataset):
     _subclass_static_definitions = {
         "p_mean": {"specific_name": "p_mean", "unit": "mm/day"},
         "area": {"specific_name": "area_km2", "unit": "km^2"},
-        "elev_mean": {"specific_name": "elev_mean", "unit": "m"},
+        "elev_mean": {"specific_name": "elev_catch_m", "unit": "m"},
         "gauge_lat": {"specific_name": "lat", "unit": "degrees"},
         "gauge_lon": {"specific_name": "long", "unit": "degrees"},
     }
@@ -282,14 +288,9 @@ class CamelsCl(HydroDataset):
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
-            "default_source": "modis",
+            "default_source": "hargreaves",
             "sources": {
-                "modis": {"specific_name": "pet_mm_modis", "unit": "mm/day"},
                 "hargreaves": {"specific_name": "pet_mm_hargreaves", "unit": "mm/day"},
             },
-        },
-        StandardVariable.SNOW_WATER_EQUIVALENT: {
-            "default_source": "observations",
-            "sources": {"observations": {"specific_name": "swe", "unit": "mm"}},
         },
     }

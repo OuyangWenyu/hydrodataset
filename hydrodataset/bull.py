@@ -46,7 +46,7 @@ class BULL(HydroDataset):
         self.region = region
         self.download = download
         if not self._is_cloud() and (download or self.is_data_ready()):
-            self.aqua_fetch = Bull(uri, download=download)
+            self.aqua_fetch = Bull(uri, download=download, to_netcdf=False)
 
     def is_data_ready(self):
         """Check for extracted local files without calling AquaFetch."""
@@ -58,7 +58,9 @@ class BULL(HydroDataset):
     def download_data_source(self):
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
-        self.aqua_fetch = Bull(str(self.data_source_dir), download=True)
+        self.aqua_fetch = Bull(
+            str(self.data_source_dir), download=True, to_netcdf=False
+        )
 
     # OSS dataset folder + relative paths (ftype="csv")
     _ATTR_REL = "Bull/attributes"
@@ -77,16 +79,15 @@ class BULL(HydroDataset):
         "dewpoint_temperature_2m_mean_BULL": "dptemp_c_mean",
         "dewpoint_temperature_2m_min_BULL": "dptemp_c_min",
         "potential_evaporation_sum_BULL": "pevap_mm",
-        "streamflow_BULL": "q_cms_obs",
         "potential_evapotranspiration_AEMET": "pet_mm_aemet",
         "potential_evapotranspiration_EMO1_arc": "pet_mm_emo1arc",
         "potential_evapotranspiration_ERA5_Land": "pet_mm_era5land",
-        "surface_net_solar_radiation_mean_BULL": "solrad_wm2",
-        "surface_net_solar_radiation_max_BULL": "solrad_wm2_max",
-        "surface_net_solar_radiation_min_BULL": "solrad_wm2_min",
-        "surface_net_thermal_radiation_max_BULL": "thermrad_wm2_max",
-        "surface_net_thermal_radiation_mean_BULL": "thermrad_wm2",
-        "surface_net_thermal_radiation_min_BULL": "thermrad_wm2_min",
+        "surface_net_solar_radiation_mean_BULL": "swnetrad_wm2",
+        "surface_net_solar_radiation_max_BULL": "swnetrad_wm2_max",
+        "surface_net_solar_radiation_min_BULL": "swnetrad_wm2_min",
+        "surface_net_thermal_radiation_max_BULL": "lwnetrad_wm2_max",
+        "surface_net_thermal_radiation_mean_BULL": "lwnetrad_wm2",
+        "surface_net_thermal_radiation_min_BULL": "lwnetrad_wm2_min",
         "temperature_max_AEMET": "airtemp_c_aemet_max",
         "temperature_max_EMO1_arc": "airtemp_c_emo1arc_max",
         "temperature_max_ERA5_Land": "airtemp_c_era5land_max",
@@ -217,6 +218,10 @@ class BULL(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         def _read_src(rel, prefix, suffix, numeric_id):
@@ -286,8 +291,8 @@ class BULL(HydroDataset):
         StandardVariable.STREAMFLOW: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "streamflow", "unit": "m^3/s"},
-                "q_cms": {"specific_name": "q_cms_obs", "unit": "m^3/s"},
+                # The published streamflow_BULL column is mm/day, not m^3/s.
+                "observations": {"specific_name": "streamflow", "unit": "mm/day"},
             },
         },
         StandardVariable.PRECIPITATION: {
@@ -358,38 +363,38 @@ class BULL(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "solrad_wm2", "unit": "W/m^2"}
+                "observations": {"specific_name": "swnetrad_wm2", "unit": "W/m^2"}
             },
         },
         StandardVariable.SOLAR_RADIATION_MIN: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "solrad_wm2_min", "unit": "W/m^2"}
+                "observations": {"specific_name": "swnetrad_wm2_min", "unit": "W/m^2"}
             },
         },
         StandardVariable.SOLAR_RADIATION_MAX: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "solrad_wm2_max", "unit": "W/m^2"}
+                "observations": {"specific_name": "swnetrad_wm2_max", "unit": "W/m^2"}
             },
         },
         # Thermal radiation - separate MIN and MAX as independent variables
         StandardVariable.THERMAL_RADIATION: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "thermrad_wm2", "unit": "W/m^2"}
+                "observations": {"specific_name": "lwnetrad_wm2", "unit": "W/m^2"}
             },
         },
         StandardVariable.THERMAL_RADIATION_MIN: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "thermrad_wm2_min", "unit": "W/m^2"}
+                "observations": {"specific_name": "lwnetrad_wm2_min", "unit": "W/m^2"}
             },
         },
         StandardVariable.THERMAL_RADIATION_MAX: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "thermrad_wm2_max", "unit": "W/m^2"}
+                "observations": {"specific_name": "lwnetrad_wm2_max", "unit": "W/m^2"}
             },
         },
         # Surface pressure - separate MIN and MAX as independent variables
@@ -398,7 +403,7 @@ class BULL(HydroDataset):
             "sources": {
                 "observations": {
                     "specific_name": "surface_pressure_mean_bull",
-                    "unit": "Pa",
+                    "unit": "kPa",
                 }
             },
         },
@@ -407,7 +412,7 @@ class BULL(HydroDataset):
             "sources": {
                 "observations": {
                     "specific_name": "surface_pressure_min_bull",
-                    "unit": "Pa",
+                    "unit": "kPa",
                 }
             },
         },
@@ -416,7 +421,7 @@ class BULL(HydroDataset):
             "sources": {
                 "observations": {
                     "specific_name": "surface_pressure_max_bull",
-                    "unit": "Pa",
+                    "unit": "kPa",
                 }
             },
         },

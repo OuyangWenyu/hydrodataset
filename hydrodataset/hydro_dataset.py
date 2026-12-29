@@ -40,9 +40,11 @@ class StandardVariable:
     RELATIVE_DAYLIGHT_DURATION = "relative_daylight_duration"
 
     SOLAR_RADIATION = "solar_radiation"
+    SOLAR_RADIATION_DAYLIGHT = "solar_radiation_daylight"
     SOLAR_RADIATION_MIN = "solar_radiation_min"
     SOLAR_RADIATION_MAX = "solar_radiation_max"
     SOLAR_RADIATION_MEDIAN = "solar_radiation_median"
+    SOLAR_RADIATION_STD = "solar_radiation_std"
     THERMAL_RADIATION = "thermal_radiation"
     THERMAL_RADIATION_MIN = "thermal_radiation_min"
     THERMAL_RADIATION_MAX = "thermal_radiation_max"
@@ -433,6 +435,38 @@ class HydroDataset(ABC):
             if name in ("basin", "time", "_progress"):
                 continue
             root[name].attrs["units"] = lookup.get(name, default)
+
+    def _zarr_ensure_dynamic_vars(
+        self,
+        root,
+        var_names,
+        n: int,
+        nt: int,
+        chunk_b: int,
+        chunk_t: int,
+        dtype: str = "float64",
+    ):
+        """Create arrays absent from an existing resumable timeseries store.
+
+        Older stores were created with a smaller variable set.  When the
+        schema gains variables, ``mode="a"`` alone silently leaves them
+        missing, and the per-basin ``_progress`` flags make every batch look
+        complete.  Add the missing arrays and reset progress so the next run
+        fills them.
+        """
+        missing = [vn for vn in var_names if vn not in root]
+        for vn in missing:
+            arr = root.create_array(
+                vn,
+                shape=(n, nt),
+                chunks=(chunk_b, chunk_t),
+                dtype=dtype,
+                fill_value=np.nan,
+            )
+            arr.attrs["_ARRAY_DIMENSIONS"] = ["basin", "time"]
+        if missing and "_progress" in root:
+            root["_progress"][:] = 0
+        return missing
 
     def cache_attributes_xrdataset(self):
         if hasattr(self, "aqua_fetch"):

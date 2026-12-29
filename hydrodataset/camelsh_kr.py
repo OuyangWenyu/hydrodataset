@@ -11,7 +11,9 @@ from aqua_fetch import CAMELS_SK
 
 class CamelshKr(HydroDataset):
 
-    # raw CSV column → zarr variable name (same name kept where already matching NC)
+    # AquaFetch CAMELS_SK.dyn_map only renames streamflow -> q_cms_obs;
+    # all other dynamic_features keep their original CSV column names.
+    # Keep the zarr layout identical to AquaFetch's _read_stn_dyn output.
     _COL_MAP = {
         "total_precipitation":         "total_precipitation",
         "temperature_2m":              "temperature_2m",
@@ -30,6 +32,13 @@ class CamelshKr(HydroDataset):
         "wind_sp_obs":                 "wind_sp_obs",
         "streamflow":                  "q_cms_obs",
         "water_level":                 "water_level",
+    }
+    # AquaFetch CAMELS_SK.static_map renames these four raw columns.
+    _STATIC_RENAME = {
+        "area": "area_km2",
+        "area_hydroatlas": "area_km2_hydroatlas",
+        "lat_gage": "lat",
+        "lon_gage": "long",
     }
     _ATTR_FILES = [
         "attributes_general.csv",
@@ -71,7 +80,7 @@ class CamelshKr(HydroDataset):
         self.download = download
         if not str(uri).startswith("s3://"):
             # In aqua_fetch, CAMELS_SK is the alias of CAMELSH_KR
-            self.aqua_fetch = CAMELS_SK(uri)
+            self.aqua_fetch = CAMELS_SK(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -106,7 +115,7 @@ class CamelshKr(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"area": "area_km2"})
+        static = static.rename(columns=self._STATIC_RENAME)
         # ERA5Land and obs climate files share column names (p_mean, frac_snow,
         # ...); AquaFetch keeps the first occurrence, so match that.
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
@@ -209,6 +218,12 @@ class CamelshKr(HydroDataset):
     _subclass_static_definitions = {
         "p_mean": {"specific_name": "p_mean", "unit": "mm/day"},
         "area": {"specific_name": "area_km2", "unit": "km^2"},
+        "area_hydroatlas": {
+            "specific_name": "area_km2_hydroatlas",
+            "unit": "km^2",
+        },
+        "gauge_lat": {"specific_name": "lat", "unit": "degree"},
+        "gauge_lon": {"specific_name": "long", "unit": "degree"},
     }
 
     _dynamic_variable_mapping = {
@@ -227,8 +242,8 @@ class CamelshKr(HydroDataset):
         StandardVariable.PRECIPITATION: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "total_precipitation", "unit": "mm/day"},
-                "obs": {"specific_name": "precip_obs", "unit": "mm/day"},
+                "era5": {"specific_name": "total_precipitation", "unit": "mm/hour"},
+                "obs": {"specific_name": "precip_obs", "unit": "mm/hour"},
             },
         },
         StandardVariable.TEMPERATURE_MEAN: {
@@ -239,28 +254,23 @@ class CamelshKr(HydroDataset):
                 "dewpoint": {"specific_name": "dewpoint_temperature_2m", "unit": "°C"},
             },
         },
-        StandardVariable.VAPOR_PRESSURE: {
-            "default_source": "era5",
-            "sources": {
-                "era5": {"specific_name": "dewpoint_temperature_2m", "unit": "°C"},
-            },
-        },
         StandardVariable.SNOW_DEPTH: {
             "default_source": "era5_depth",
             "sources": {
-                "era5_depth": {"specific_name": "snow_depth", "unit": "m"},
+                "era5_depth": {"specific_name": "snow_depth", "unit": "mm"},
             },
         },
         StandardVariable.SNOW_COVER: {
             "default_source": "era5_cover",
             "sources": {
-                "era5_cover": {"specific_name": "snow_cover", "unit": "fraction"},
+                # Published as percent (0-100), not a 0-1 fraction.
+                "era5_cover": {"specific_name": "snow_cover", "unit": "%"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "potential_evaporation", "unit": "mm/day"},
+                "era5": {"specific_name": "potential_evaporation", "unit": "mm/hour"},
             },
         },
         StandardVariable.U_WIND_SPEED: {
@@ -291,24 +301,6 @@ class CamelshKr(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {"specific_name": "surface_pressure", "unit": "Pa"},
-            },
-        },
-        StandardVariable.THERMAL_RADIATION: {
-            "default_source": "era5",
-            "sources": {
-                "era5": {
-                    "specific_name": "surface_net_thermal_radiation",
-                    "unit": "W/m^2",
-                },
-            },
-        },
-        StandardVariable.SOLAR_RADIATION: {
-            "default_source": "era5",
-            "sources": {
-                "era5": {
-                    "specific_name": "surface_net_solar_radiation",
-                    "unit": "W/m^2",
-                },
             },
         },
     }

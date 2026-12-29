@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -24,7 +24,7 @@ class CamelsFi(HydroDataset):
         "discharge_spec":  "q_mm_obs",
         "precipitation":   "pcp_mm",
         "pet":             "pet_mm",
-        "pe_era5_land":    "pe_era5_land",
+        "pet_singer":      "pet_singer",
         "pet_fmi":         "pet_fmi",
         "snow_evaporation":"snow_evaporation",
         "swe":             "swe_mm_era5",
@@ -35,7 +35,7 @@ class CamelsFi(HydroDataset):
         "temperature_mean":"airtemp_c_mean",
         "temperature_max": "airtemp_c_max",
         "humidity_rel":    "rh_",
-        "radiation_global":"radiation_global",
+        "radiation_global":"swdownrad_wm2",
     }
     _ATTR_FILES = [
         "CAMELS_FI_topographic_attributes.csv",
@@ -45,8 +45,9 @@ class CamelsFi(HydroDataset):
         "CAMELS_FI_landcover_attributes.csv",
         "CAMELS_FI_meta_attributes.csv",
         "CAMELS_FI_soil_attributes.csv",
+        "CAMELS_FI_geology_attributes.csv",
     ]
-    _DATA_REL = "CAMELS_FI/CAMELS-FI/CAMELS-FI/data"
+    _DATA_REL = "CAMELS_FI/CAMELS-FI/data"
 
     def __init__(
         self, uri: str, region: Optional[str] = None, download: bool = False
@@ -55,7 +56,7 @@ class CamelsFi(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_FI(uri)
+            self.aqua_fetch = CAMELS_FI(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -91,7 +92,35 @@ class CamelsFi(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"area": "area_km2", "gauge_lat": "lat"})
+        static = static.rename(
+            columns={
+                "area": "area_km2",
+                "gauge_lat": "lat",
+                "gauge_lon": "long",
+                "slope": "slope_percent",
+                "grass_perc_2000": "grass_frac_2000",
+                "urban_perc_2000": "urban_frac_2000",
+                "crop_perc_2000": "crop_frac_2000",
+                "grass_perc_2006": "grass_frac_2006",
+                "urban_perc_2006": "urban_frac_2006",
+                "crop_perc_2006": "crop_frac_2006",
+                "grass_perc_2012": "grass_frac_2012",
+                "urban_perc_2012": "urban_frac_2012",
+                "crop_perc_2012": "crop_frac_2012",
+                "grass_perc_2018": "grass_frac_2018",
+                "urban_perc_2018": "urban_frac_2018",
+                "crop_perc_2018": "crop_frac_2018",
+                "elev_gauge": "elev_gauge_m",
+                "elev_50": "elev_catch_med_m",
+                "soil_depth": "soil_depth_m",
+                "dens_inhabitants": "pop_density_km2",
+            }
+        )
+        # aqua-fetch converts the published percentage land-cover columns to
+        # fractions (static_factors). Mirror that conversion in the cloud Zarr.
+        for col in static.columns:
+            if col.startswith(("grass_frac_", "urban_frac_", "crop_frac_")):
+                static[col] = pd.to_numeric(static[col], errors="coerce") * 0.01
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
@@ -135,7 +164,12 @@ class CamelsFi(HydroDataset):
                 df = df.reindex(all_times)
                 for raw_col, zarr_vn in self._COL_MAP.items():
                     if raw_col in df.columns:
-                        data[zarr_vn][i] = df[raw_col].values.astype(float)
+                        vals = pd.to_numeric(df[raw_col], errors="coerce").values
+                        if raw_col == "snow_depth":
+                            vals = vals * 0.01  # cm -> m
+                        elif raw_col == "radiation_global":
+                            vals = vals * (1000.0 / 86400.0)  # kJ/m2/day -> W/m2
+                        data[zarr_vn][i] = vals
             except Exception as e:
                 print(f"  WARN {stn}: {e}")
 
@@ -163,11 +197,11 @@ class CamelsFi(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_fi_attributes.nc"
+        return "camels_fi_v1.2.0_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return "camels_fi_timeseries.nc"
+        return "camels_fi_v1.2.0_timeseries.nc"
 
     @property
     def default_t_range(self):
@@ -179,7 +213,8 @@ class CamelsFi(HydroDataset):
         "area": {"specific_name": "area_km2", "unit": "km^2"},
         "gauge_lat": {"specific_name": "lat", "unit": "degree"},
         "gauge_lon": {"specific_name": "long", "unit": "degree"},
-        "elev_mean": {"specific_name": "elev_mean", "unit": "m"},
+        "elev_mean": {"specific_name": "elev_catch_m", "unit": "m"},
+        "elev_median": {"specific_name": "elev_catch_med_m", "unit": "m"},
         "pet_mean": {"specific_name": "pet_mean", "unit": "mm/day"},
     }
 
@@ -201,7 +236,7 @@ class CamelsFi(HydroDataset):
             "default_source": "default",
             "sources": {
                 "default": {"specific_name": "pet_mm", "unit": "mm/day"},
-                "era5_land": {"specific_name": "pe_era5_land", "unit": "mm/day"},
+                "singer": {"specific_name": "pet_singer", "unit": "mm/day"},
                 "fmi": {"specific_name": "pet_fmi", "unit": "mm/day"},
             },
         },
@@ -209,38 +244,38 @@ class CamelsFi(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {"specific_name": "swe_mm_era5", "unit": "mm"},
-                "cci": {"specific_name": "swe_mm_cci3-1", "unit": "mm"},
+                "cci": {"specific_name": "swe_mm_cci31", "unit": "mm"},
             },
         },
         StandardVariable.TEMPERATURE_MIN: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "airtemp_C_min", "unit": "°C"},
+                "observations": {"specific_name": "airtemp_c_min", "unit": "°C"},
                 "ground_min": {"specific_name": "temperature_gmin", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MEAN: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "airtemp_C_mean", "unit": "°C"},
+                "observations": {"specific_name": "airtemp_c_mean", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MAX: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "airtemp_C_max", "unit": "°C"},
+                "observations": {"specific_name": "airtemp_c_max", "unit": "°C"},
             },
         },
         StandardVariable.RELATIVE_HUMIDITY: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "rh_%", "unit": "%"},
+                "observations": {"specific_name": "rh_", "unit": "%"},
             },
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "radiation_global", "unit": "KJ/m^2"},
+                "observations": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.SNOW_DEPTH: {

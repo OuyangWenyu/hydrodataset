@@ -6,125 +6,8 @@ import pandas as pd
 import xarray as xr
 from tqdm import tqdm
 
-from aqua_fetch import GRDCCaravan as _AquaFetchGRDCCaravan
+from aqua_fetch import GRDCCaravan
 from hydrodataset import HydroDataset, StandardVariable
-
-
-# Define the custom GRDCCaravan class at module level to avoid pickle errors
-# Named GRDCCaravan to maintain compatibility with file naming conventions
-class GRDCCaravan(_AquaFetchGRDCCaravan):
-    """Custom GRDCCaravan class with updated URLs and paths for the new dataset version."""
-
-    # Updated URLs for the new dataset version
-    url = {
-        "GRDC_Caravan_extension_csv.zip": "https://zenodo.org/records/15349031/files/GRDC_Caravan_extension_csv.zip?download=1",
-        "GRDC_Caravan_extension_nc.zip": "https://zenodo.org/records/15349031/files/GRDC_Caravan_extension_nc.zip?download=1",
-        "grdc-caravan_data_description.pdf": "https://zenodo.org/records/15349031/files/grdc-caravan_data_description.pdf?download=1",
-    }
-
-    def __init__(
-        self, path=None, overwrite: bool = False, verbosity: int = 1, **kwargs
-    ):
-        """Custom initialization that uses new URLs and file names."""
-        # Import necessary modules
-        from aqua_fetch._backend import xarray as xr_backend
-
-        if xr_backend is None:
-            self.ftype = "csv"
-            if "GRDC_Caravan_extension_nc.zip" in self.url:
-                self.url.pop("GRDC_Caravan_extension_nc.zip")
-        else:
-            self.ftype = "netcdf"
-            if "GRDC_Caravan_extension_csv.zip" in self.url:
-                self.url.pop("GRDC_Caravan_extension_csv.zip")
-
-        # Call the grandparent class init (from _RainfallRunoff) directly
-        from aqua_fetch.rr.utils import _RainfallRunoff
-
-        _RainfallRunoff.__init__(self, path=path, verbosity=verbosity, **kwargs)
-
-        if not os.path.exists(self.path):
-            if self.verbosity > 1:
-                print(f"Creating directory {self.path}")
-            os.makedirs(self.path)
-
-        from aqua_fetch.utils import download, unzip
-
-        for _file, url in self.url.items():
-            fpath = os.path.join(self.path, _file)
-            if not os.path.exists(fpath) and not overwrite:
-                if self.verbosity > 0:
-                    print(f"Downloading {_file} from {url}")
-                download(url, outdir=self.path, fname=_file)
-                unzip(self.path)
-            elif self.verbosity > 0:
-                print(f"{_file} at {self.path} already exists")
-
-        # Cache stations and attributes
-        self._stations = self.other_attributes().index.to_list()
-        self._static_attributes = self._static_data().columns.tolist()
-        self._dynamic_attributes = self._read_stn_dyn(
-            self.stations()[0]
-        ).columns.tolist()
-
-    @property
-    def shapefiles_path(self):
-        """Custom shapefiles_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "shapefiles",
-                "grdc",
-            )
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "shapefiles",
-            "grdc",
-        )
-
-    @property
-    def attrs_path(self):
-        """Custom attrs_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "attributes",
-                "grdc",
-            )
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "attributes",
-            "grdc",
-        )
-
-    @property
-    def ts_path(self):
-        """Custom ts_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "timeseries",
-                "grdc",
-            )
-
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "timeseries",
-            self.ftype,
-            "grdc",
-        )
 
 
 class GrdcCaravan(HydroDataset):
@@ -164,8 +47,7 @@ class GrdcCaravan(HydroDataset):
         # cloud path: aqua_fetch cannot read S3, use cache_*_to_zarr instead
         if str(uri).startswith("s3://"):
             return
-        # Instantiate the custom class defined at module level
-        self.aqua_fetch = GRDCCaravan(uri)
+        self.aqua_fetch = GRDCCaravan(uri, to_netcdf=False)
 
     # OSS relative paths (uploaded folder GRDCCaravan; nc extension is populated)
     _EXT = "GRDCCaravan/GRDC_Caravan_extension_nc/GRDC_Caravan_extension_nc"
@@ -180,6 +62,12 @@ class GrdcCaravan(HydroDataset):
         "temperature_2m_min": "airtemp_c_2m_min",
         "temperature_2m_max": "airtemp_c_2m_max",
         "total_precipitation_sum": "pcp_mm",
+        "surface_net_solar_radiation_mean": "swnetrad_wm2",
+        "surface_net_solar_radiation_max": "swnetrad_wm2_max",
+        "surface_net_solar_radiation_min": "swnetrad_wm2_min",
+        "surface_net_thermal_radiation_mean": "lwnetrad_wm2",
+        "surface_net_thermal_radiation_max": "lwnetrad_wm2_max",
+        "surface_net_thermal_radiation_min": "lwnetrad_wm2_min",
     }
 
     def read_object_ids(self) -> np.ndarray:
@@ -250,6 +138,17 @@ class GrdcCaravan(HydroDataset):
                 if s["specific_name"] not in cleaned_var_lst:
                     cleaned_var_lst.append(s["specific_name"])
 
+        # aqua-fetch derives q_cms_obs from q_mm_obs and the catchment area
+        # (1 mm/day over 1 km^2 = 1000 m^3/day).  The raw GRDC files only carry
+        # streamflow in mm/day, so the cloud cache must derive the CMS copy.
+        area_ds = self.read_attr_xrdataset(
+            gage_id_lst=stations, var_lst=["area"]
+        )
+        area_by_id = {
+            str(basin): float(area)
+            for basin, area in zip(area_ds["basin"].values, area_ds["area"].values)
+        }
+
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
         chunk_t = min(nt, 365)
@@ -272,6 +171,10 @@ class GrdcCaravan(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -302,6 +205,17 @@ class GrdcCaravan(HydroDataset):
                             buffers[vn][j] = pd.to_numeric(df[vn], errors="coerce").values
                 except Exception as e:
                     print(f"  WARN {stn}: {e}")
+            if "q_cms_obs" in buffers and "q_mm_obs" in buffers:
+                area_km2 = np.array(
+                    [
+                        area_by_id.get(str(stn), np.nan)
+                        for stn in stations[start:end]
+                    ],
+                    dtype="float64",
+                )
+                buffers["q_cms_obs"] = (
+                    buffers["q_mm_obs"] * area_km2[:, None] / 86.4
+                )
             for vn in cleaned_var_lst:
                 root[vn][start:end, :] = buffers[vn]
             progress[start:end] = 1
@@ -391,7 +305,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_max",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -400,7 +314,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_min",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -409,7 +323,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_mean",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -417,7 +331,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_max",
+                    "specific_name": "swnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -426,7 +340,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_min",
+                    "specific_name": "swnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -435,7 +349,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_mean",
+                    "specific_name": "swnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -444,7 +358,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_max",
+                    "specific_name": "lwnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -453,7 +367,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_min",
+                    "specific_name": "lwnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -462,7 +376,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_mean",
+                    "specific_name": "lwnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -470,19 +384,20 @@ class GrdcCaravan(HydroDataset):
         StandardVariable.SURFACE_PRESSURE_MAX: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_max", "unit": "Pa"},
+                # ERA5 surface_pressure is published in kPa here.
+                "era5": {"specific_name": "surface_pressure_max", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE_MIN: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_min", "unit": "Pa"},
+                "era5": {"specific_name": "surface_pressure_min", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_mean", "unit": "Pa"},
+                "era5": {"specific_name": "surface_pressure_mean", "unit": "kPa"},
             },
         },
         StandardVariable.U_WIND_SPEED_MAX: {

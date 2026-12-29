@@ -96,6 +96,60 @@ hydrodataset info camels_us --source cloud
 
 > **Note**: `storage.s3.*` contains credentials — never commit it to a repository.
 
+!!! warning "Cloud reads can write to OSS"
+    Normal cloud reads are not strictly read-only. If the target Zarr group is
+    missing or cannot be opened as a group, `_load_attr_dataset()` /
+    `_load_ts_dataset()` will call the corresponding `cache_*_to_zarr()`
+    method; if the target prefix already exists it may be removed first. This
+    happens independently of the wrapper's `download` flag. Use writable
+    credentials for cache generation, or pre-build the Zarr stores before
+    granting read-only access. A version-pinned, strictly read-only cloud API
+    is tracked in issue #34.
+
+### Current dataset versions and time scales
+
+The wrappers follow the default dataset releases in aqua-fetch 1.2.1:
+
+| Dataset | Version | Time scales supported by aqua-fetch |
+|---|---|---|
+| CAMELS-GB | v2 | `D`, `H` |
+| CAMELS-BR | 1.2 | `D` |
+| CAMELS-CL | 2022 | `D` |
+| CAMELS-CH | 0.9 | `D`, `H` |
+| CAMELS-COL | 2026 | `D` |
+| CAMELS-FI | 1.2.0 | `D` |
+| CAMELS-FR | 3.2 | `D` |
+| CAMELS-IND | 2.2 | `D` |
+| CAMELS-LUX | 2.1 | `D`, `H`, `15Min` |
+| CAMELS-NZ | release 5 | `D`, `H` |
+| LamaHIce | 1.5 | `D`, `H` |
+
+Only `CamelsNz` currently exposes a `timestep` constructor argument in
+`hydrodataset`:
+
+```python
+ds_daily = CamelsNz(data_path)                  # default: "D"
+ds_hourly = CamelsNz(data_path, timestep="H")   # explicit hourly request
+```
+
+For datasets whose native aqua-fetch class supports a `timestep` parameter but
+the hydrodataset wrapper does not expose one yet, the wrapper uses its current
+default time scale. Use the native aqua-fetch class directly if you need
+another time scale before wrapper-level support is added.
+
+### After upgrading from an older release
+
+Dataset versions and variable names changed in aqua-fetch 1.2.1. Caches built
+by an older release are not automatically invalidated for every dataset:
+
+- delete the old local `*_attributes.nc` / `*_timeseries.nc` caches if the
+  dataset version or schema changed;
+- datasets with versioned cache names (for example CAMELS-CH
+  `camels_ch_v0.9_*` or CAMELS-NZ `camels_nz_v5_d_*`) use a new cache file
+  automatically, while older caches remain on disk until removed;
+- regenerate cloud Zarr stores from the new raw data before relying on them,
+  and keep old raw/Zarr data until the new stores have been checked.
+
 ## Exploring Available Data
 
 ### Check Available Features

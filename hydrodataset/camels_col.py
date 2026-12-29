@@ -1,4 +1,4 @@
-﻿"""
+"""
 Author: Yimeng Zhang
 Date: 2025-10-19 19:40:08
 LastEditTime: 2025-10-19 19:40:19
@@ -35,27 +35,33 @@ class CamelsCol(HydroDataset):
 
     # Raw timeseries column →?zarr variable name
     _COL_MAP = {
-        "pr":           "pcp_mm",
-        "poten_evapo":  "pet_mm",
-        "t_max":        "airtemp_c_max",
-        "t_min":        "airtemp_c_min",
-        "t_mean":       "airtemp_c_mean",
-        "streamflow":   "q_cms_obs",
+        "Precipitacion": "pcp_mm",
+        "ETP_": "pet_mm",
+        "Temperatura_minima": "airtemp_c_min",
+        "Temperatura_maxima": "airtemp_c_max",
+        "Caudal": "q_cms_obs",
     }
-    # Plain static xlsx files (index=gauge_id, read as-is)
-    _STATIC_FILES = [
-        "02_CAMELS_COL_Catchment_information.xlsx",
-        "08_CAMELS_COL_Climatic_indices.xlsx",
-        "09_CAMELS_COL_Hydrological_signatures.xlsx",
-        "10_CAMELS_COL_Physiograpic_characteristics.xlsx",
+    _ATTR_FILES = [
+        "02_CAMELS_COL_Catchment_information.csv",
+        "05_CAMELS_COL_Geologic_characteristics.csv",
+        "06_CAMELS_COL_Land_cover_characteristics.csv",
+        "07_CAMELS_COL_Soil_characteristics.csv",
+        "08_CAMELS_COL_Climatic_indices.csv",
+        "09_CAMELS_COL_Hydrological_signatures.csv",
+        "10_CAMELS_COL_Physiograpic_characteristics.csv",
+        "11_CAMELS_COL_Land_use_capability.csv",
     ]
-    # AquaFetch static_map: raw column -> standard name
+    _DATA_REL = "CAMELS_COL/camels_col"
+    _TS_REL = f"{_DATA_REL}/04_CAMELS_COL_Hydrometeorological_data/3_Hydrometeorological_data"
     _STATIC_RENAME = {
         "gauge_lat": "lat",
         "gauge_lon": "long",
         "area": "area_km2",
         "gauge_elev": "elev_gauge_m",
         "perimeter": "perimeter_km",
+        "maximum_ele": "elev_catch_max_m",
+        "mean_ele": "elev_catch_m",
+        "minimum_ele": "elev_catch_min_m",
     }
 
     def __init__(
@@ -65,87 +71,72 @@ class CamelsCol(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_COL(uri)
+            self.aqua_fetch = CAMELS_COL(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
-        ts_rel = "CAMELS_COL/04_CAMELS_COL_Hydrometeorological_data/04_CAMELS_COL_Hydrometeorological_data"
         if self._is_cloud():
             fs = self._make_s3fs()
-            names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{ts_rel}".removeprefix("s3://"))]
+            names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{self._TS_REL}".removeprefix("s3://"))]
         else:
-            names = os.listdir(os.path.join(uri, *ts_rel.split("/")))
-        ids = sorted(
-            n.replace("Hydromet_data_", "").replace(".txt.txt", "")
-            for n in names if n.startswith("Hydromet_data_")
-        )
-        return np.array(ids)
+            names = os.listdir(os.path.join(uri, *self._TS_REL.split("/")))
+        return np.array(sorted(
+            n[len("Hydromet_data_"):-4] for n in names
+            if n.startswith("Hydromet_data_") and n.endswith(".txt")
+        ))
 
     def cache_attributes_to_zarr(self) -> None:
+        import io
         import zarr
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
 
-        def _read(fname, **kw):
-            path = f"{uri}/CAMELS_COL/{fname}".removeprefix("s3://")
+        def _read(fname):
+            path = f"{uri}/{self._DATA_REL}/{fname}".removeprefix("s3://")
             with fs.open(path, "rb") as fh:
-                return pd.read_excel(io.BytesIO(fh.read()), **kw)
+                raw = fh.read()
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("latin-1")
+            header = text.partition("\n")[0]
+            sep = ";" if header.count(";") > header.count(",") else ","
+            df = pd.read_csv(io.StringIO(text), sep=sep, index_col=0, dtype={0: str})
+            df = df[df.index.notna()]
+            df = df.dropna(how="all")
+            df.index = df.index.astype(str).str.split(".").str[0]
+            df.columns = df.columns.str.strip()
+            return df
 
-        # Plain static files: index = gauge_id
-        dfs = []
-        for fname in self._STATIC_FILES:
-            df = _read(fname, index_col=0, dtype={0: str})
-            df.index = df.index.astype(str)
-            dfs.append(df)
-        static = pd.concat(dfs, axis=1)
-
-        # Geology/landcover/soil are transposed with Catchment_<id> columns.
-        # Replicate AquaFetch: geology skips Description/Age/Symbol metadata
-        # columns (usecols D:MM); index becomes the gauge id from "Catchment_<id>".
-        geol = _read(
-            "05_CAMELS_COL_Geologic_characteristics.xlsx",
-            index_col=0, dtype={0: str}, usecols="D:MM",
-        ).T
-        geol.index = [name.split("_")[1] for name in geol.index]
-        geol = geol.dropna(axis=1, how="all")
-
-        lc = _read(
-            "06_CAMELS_COL_Land_cover_characteristics.xlsx",
-            index_col=0, dtype={0: str},
-        ).T
-        lc.index = [name.split("_")[1] for name in lc.index]
-        lc = lc.dropna(axis=1, how="all")
-
-        soil = _read(
-            "07_CAMELS_COL_Soil_characteristics.xlsx",
-            index_col=0, dtype={0: str},
-        ).T
-        soil.index = [name.split("_")[1] for name in soil.index]
-
-        static = pd.concat([static, soil, lc, geol], axis=1)
-        static = static.rename(columns=self._STATIC_RENAME)
-
-        # AquaFetch converts lat/lon from EPSG:3395 (projected metres) to
-        # EPSG:4326 (degrees); replicate so cloud matches the local NC cache.
-        R = 6378137.0
-        static["long"] = np.degrees(static["long"] / R)
-        static["lat"] = np.degrees(
-            2 * np.arctan(np.exp(static["lat"] / R)) - np.pi / 2
-        )
-
+        tables = []
+        for fname in self._ATTR_FILES:
+            df = _read(fname)
+            if fname == "07_CAMELS_COL_Soil_characteristics.csv" and "water_bodies_perc" in df.columns:
+                df = df.rename(columns={"water_bodies_perc": "water_bodies_soil_perc"})
+            tables.append(df)
+        static = pd.concat(tables, axis=1)
         static = static.loc[~static.index.duplicated(keep="first")]
+        stations = self.read_object_ids().tolist()
+        static = static.reindex(stations)
+        static = static.rename(columns=self._STATIC_RENAME)
         static.columns = self._clean_feature_names(list(static.columns))
-        # _clean_feature_names strips non-ASCII chars, which can collapse two
-        # distinct geology symbols (e.g. "εO-Sm" and "O-Sm") to the same name;
-        # the local NC cache collapses them too, so keep the first occurrence.
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
+        # The 2026 record stores gauge position as EPSG:3395 metres.  Convert
+        # to WGS84 lon/lat to match aqua-fetch's static_map and the local cache.
+        from aqua_fetch._geom_utils import world_mercator_to_wgs84
+
+        lat, lon = world_mercator_to_wgs84(
+            static["long"].astype(float).to_numpy(),
+            static["lat"].astype(float).to_numpy(),
+        )
+        static["lat"] = lat
+        static["long"] = lon
         if "p_mean" not in static.columns:
             static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
-        ids = static.index.tolist()
-        n = len(ids)
+        n = len(stations)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
             vals = static[col].values.astype(str) if static[col].dtype == object else static[col].values
@@ -153,7 +144,7 @@ class CamelsCol(HydroDataset):
             arr[:] = vals
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
         basin_arr = root.create_array("basin", shape=(n,), chunks=(n,), dtype=str)
-        basin_arr[:] = ids
+        basin_arr[:] = stations
         basin_arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
         root.attrs["coordinates"] = "basin"
         self._write_zarr_units(root, "static")
@@ -164,7 +155,7 @@ class CamelsCol(HydroDataset):
         from tqdm import tqdm
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        ts_base = f"{uri}/CAMELS_COL/04_CAMELS_COL_Hydrometeorological_data/04_CAMELS_COL_Hydrometeorological_data"
+        ts_base = f"{uri}/{self._TS_REL}"
 
         stations = self.read_object_ids().tolist()
         all_times = pd.date_range(self.default_t_range[0], self.default_t_range[1], freq="D")
@@ -175,10 +166,10 @@ class CamelsCol(HydroDataset):
         data: dict[str, np.ndarray] = {vn: np.full((n, nt), np.nan) for vn in all_vars}
         print(f"Reading {n} stations from OSS...")
         for i, stn in enumerate(tqdm(stations, desc="CAMELS_COL zarr")):
-            path = f"{ts_base}/Hydromet_data_{stn}.txt.txt".removeprefix("s3://")
+            path = f"{ts_base}/Hydromet_data_{stn}.txt".removeprefix("s3://")
             try:
                 with fs.open(path) as fh:
-                    df = pd.read_csv(fh, sep="\t", index_col="Date", parse_dates=True)
+                    df = pd.read_csv(fh, sep="\t", index_col=0, dayfirst=True, parse_dates=True)
                 df = df.reindex(all_times)
                 for raw_col, zarr_vn in self._COL_MAP.items():
                     if raw_col in df.columns:
@@ -210,15 +201,15 @@ class CamelsCol(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_col_attributes.nc"
+        return "camels_col_v2026_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return "camels_col_timeseries.nc"
+        return "camels_col_v2026_timeseries.nc"
 
     @property
     def default_t_range(self):
-        return ["1981-05-21", "2022-12-31"]
+        return ["1981-01-01", "2022-12-31"]
 
     def cache_attributes_xrdataset(self):
         """Override base method to add calculated p_mean from precipitation timeseries.
@@ -291,6 +282,7 @@ class CamelsCol(HydroDataset):
         "p_mean": {"specific_name": "p_mean", "unit": "mm/day"},
         "area": {"specific_name": "area_km2", "unit": "km^2"},
         "q_mean": {"specific_name": "q_mean", "unit": "m^3/s"},
+        "elev_mean": {"specific_name": "elev_catch_m", "unit": "m"},
     }
     _dynamic_variable_mapping = {
         StandardVariable.STREAMFLOW: {
@@ -315,12 +307,6 @@ class CamelsCol(HydroDataset):
             "default_source": "observations",
             "sources": {
                 "observations": {"specific_name": "airtemp_c_min", "unit": "°C"},
-            },
-        },
-        StandardVariable.TEMPERATURE_MEAN: {
-            "default_source": "observations",
-            "sources": {
-                "observations": {"specific_name": "airtemp_c_mean", "unit": "°C"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {

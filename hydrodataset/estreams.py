@@ -37,17 +37,17 @@ class Estreams(HydroDataset):
             return
         # Instantiate EStreams from aqua_fetch
         # The _read_stn_dyn method and path2 fix have been added directly to aqua_fetch
-        self.aqua_fetch = EStreams(uri)
+        self.aqua_fetch = EStreams(uri, to_netcdf=False)
 
     # OSS relative paths (folder EStreams; aqua path2 = path/EStreams/EStreams)
     _STATIC_REL = "EStreams/EStreams/EStreams/attributes/static_attributes"
     _SIG_REL = "EStreams/EStreams/EStreams/hydroclimatic_signatures"
     _GAUGE_REL = "EStreams/EStreams/EStreams/streamflow_gauges"
     _METEO_REL = "EStreams/EStreams/EStreams/meteorology"
-    # AquaFetch EStreams.static_map (source column is ``area`` in the
-    # gauging_stations csv; ``area_estreams`` no longer exists in v1.1.0)
+    # AquaFetch EStreams.static_map: the gauging_stations csv column is
+    # ``area_estreams`` (``area`` was renamed in EStreams v0.2).
     _STATIC_RENAME = {
-        "area": "area_km2",
+        "area_estreams": "area_km2",
         "slope_sawicz": "slope_no_unit",
         "lon": "long",
     }
@@ -60,8 +60,8 @@ class Estreams(HydroDataset):
         "p_mean": "pcp_mm",
         "pet_mean": "pet_mm",
         "rh_mean": "rh_",
-        "sp_min": "airpres_hpamin_",
-        "swr_mean": "solrad_wm2",
+        "sp_mean": "sp_mean",
+        "swr_mean": "swdownrad_wm2",
         "ws_mean": "windspeed_mps",
     }
 
@@ -207,6 +207,10 @@ class Estreams(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -278,7 +282,7 @@ class Estreams(HydroDataset):
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "estreams",
-            "sources": {"estreams": {"specific_name": "airpres_hpamin_", "unit": "hPa"}},
+            "sources": {"estreams": {"specific_name": "sp_mean", "unit": "hPa"}},
         },
         StandardVariable.RELATIVE_HUMIDITY: {
             "default_source": "estreams",
@@ -290,7 +294,7 @@ class Estreams(HydroDataset):
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "estreams",
-            "sources": {"estreams": {"specific_name": "solrad_wm2", "unit": "W/m^2"}},
+            "sources": {"estreams": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"}},
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "estreams",

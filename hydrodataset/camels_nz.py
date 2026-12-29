@@ -6,155 +6,14 @@ import numpy as np
 import pandas as pd
 from hydrodataset import HydroDataset, StandardVariable
 from tqdm import tqdm
-from aqua_fetch import CAMELS_NZ as _AquaFetchCAMELS_NZ
-
-
-# Define the custom CAMELS_NZ class at module level to avoid pickle errors
-# Named CAMELS_NZ to maintain compatibility with file naming conventions
-class CAMELS_NZ(_AquaFetchCAMELS_NZ):
-    """Custom CAMELS_NZ class with updated URLs and timestep support.
-
-    This class extends the base CAMELS_NZ to support the newer dataset version
-    and provides flexible timestep configuration (hourly or daily).
-
-    Attributes:
-        timestep: Time step for the data ('H' for hourly, 'D' for daily)
-    """
-
-    # Override the base URL for the new dataset version
-    url = "https://figshare.canterbury.ac.nz/ndownloader/articles/28827644/versions/2"
-
-    def __init__(self, uri, timestep="H", **kwargs):
-        """Initialize CustomCamelsNz.
-
-        Args:
-            uri: Path to the data directory
-            timestep: Time step for the data ('H' for hourly, 'D' for daily)
-            **kwargs: Additional arguments passed to parent class
-        """
-        super().__init__(uri, **kwargs)
-        self.timestep = timestep
-
-    @property
-    def temp_path(self):
-        folder_name = (
-            "CAMELS_NZ_hourly_Temperature"
-            if self.timestep == "H"
-            else "CAMELS_NZ_daily_Temperature"
-        )
-        return os.path.join(self.path, "camels_nz", folder_name)
-
-    @property
-    def precip_path(self):
-        folder_name = (
-            "CAMELS_NZ_hourly_Precipitation"
-            if self.timestep == "H"
-            else "CAMELS_NZ_daily_Precipitation"
-        )
-        return os.path.join(self.path, "camels_nz", folder_name)
-
-    @property
-    def q_path(self):
-        folder_name = (
-            "CAMELS_NZ_hourly_Streamflow"
-            if self.timestep == "H"
-            else "CAMELS_NZ_daily_Streamflow"
-        )
-        return os.path.join(self.path, "camels_nz", folder_name)
-
-    @property
-    def shapefile_path(self):
-        return os.path.join(self.path, "camels_nz", "CAMELS_NZ_Shapefiles")
-
-    @property
-    def pet_path(self):
-        folder_name = (
-            "CAMELS_NZ_hourly_PET" if self.timestep == "H" else "CAMELS_NZ_daily_PET"
-        )
-        return os.path.join(self.path, "camels_nz", folder_name)
-
-    @property
-    def rh_path(self):
-        folder_name = (
-            "CAMELS_NZ_hourly_Relative_Humidity"
-            if self.timestep == "H"
-            else "CAMELS_NZ_daily_Relative_Humidity"
-        )
-        return os.path.join(self.path, "camels_nz", folder_name)
-
-    def _read_stn_dyn_para(self, stn: str, para_name: str):
-        """Override _read_stn_dyn_para to handle timestep-dependent file names.
-
-        Args:
-            stn: Station ID
-            para_name: Parameter name to read
-
-        Returns:
-            pandas.Series: Time series data for the station and parameter
-        """
-        import pandas as pd
-        import numpy as np
-
-        stn_q = pd.Series(dtype=np.float32, name=stn)
-
-        fname = {"Relative_humidity": "RH"}
-
-        # Construct file name based on timestep
-        prefix = fname.get(para_name, para_name)
-        if self.timestep == "D":
-            prefix = f"daily_{prefix}"
-
-        fpath = os.path.join(
-            self._path_map[para_name], f"{prefix}_station_id_{stn}.csv"
-        )
-
-        if os.path.exists(fpath):
-            if para_name == "flow" and stn in self._nodata_stns:
-                return stn_q
-
-            try:
-                stn_q = pd.read_csv(
-                    fpath, index_col=0, parse_dates=True, na_values=["NA  "]
-                )
-            except pd.errors.EmptyDataError:
-                warning_prefix = "daily_" if self.timestep == "D" else ""
-                print(
-                    f"Warning: {warning_prefix}{para_name}_station_id_{stn}.csv is empty. Skipping station {stn}."
-                )
-                return stn_q
-
-            format = "%m/%d/%Y %H:%M" if self.timestep == "H" else "%m/%d/%Y"
-            if para_name == "flow" and stn == "57521" and self.timestep == "H":
-                format = "%d/%m/%Y %H:%M"
-            elif para_name == "flow" and stn == "57521" and self.timestep == "D":
-                format = "%d/%m/%Y"
-
-            stn_q.index = pd.to_datetime(stn_q.index, format=format)
-            stn_q = stn_q[para_name].astype(np.float32).rename(stn)
-        else:
-            if self.verbosity > 1:
-                warning_prefix = "daily_" if self.timestep == "D" else ""
-                print(
-                    f"Warning: {warning_prefix}{para_name}_station_id_{stn}.csv does not exist. Skipping station {stn}."
-                )
-            stn_q = pd.Series(dtype=np.float32, name=stn)
-
-        # Remove rows with duplicated index
-        stn_q = stn_q[~stn_q.index.duplicated(keep="first")]
-
-        return stn_q
-
-    def _maybe_to_netcdf(self, *args, **kwargs):
-        """Override to disable netcdf conversion."""
-        pass
+from aqua_fetch import CAMELS_NZ
 
 
 class CamelsNz(HydroDataset):
     """CAMELS_NZ dataset class.
 
-    This class uses a custom data reading implementation to support a newer
-    dataset version than the one supported by the underlying aquafetch library.
-    It overrides the download URLs and provides its own parsing and caching logic.
+    Uses aqua-fetch's CAMELS_NZ reader (release 5) for local data and keeps a
+    direct OSS reader for cloud zarr generation.
 
     The dataset supports both hourly ('H') and daily ('D') timesteps.
 
@@ -182,14 +41,14 @@ class CamelsNz(HydroDataset):
         "4.CAMELS_NZ_Geology.csv",
         "5.CAMELS_NZ_Anthropogenic_attribute.csv",
     ]
-    _DATA_REL = "CAMELS_NZ/camels_nz"
+    _DATA_REL = "CAMELS_NZ/camels_nz_v5"
 
     def __init__(
         self,
         uri: str,
         region: Optional[str] = None,
         download: bool = False,
-        timestep: str = "H",
+        timestep: str = "D",
     ) -> None:
         """Initialize CAMELS_NZ dataset.
 
@@ -197,7 +56,7 @@ class CamelsNz(HydroDataset):
             uri: Path to the data directory
             region: Geographic region identifier (optional)
             download: Whether to download data automatically (default: False)
-            timestep: Time step for the data ('H' for hourly, 'D' for daily, default: 'H')
+            timestep: Time step for the data ('H' for hourly, 'D' for daily, default: 'D')
         """
         super().__init__(uri)
         self.region = "NZ" if region is None else region
@@ -217,17 +76,21 @@ class CamelsNz(HydroDataset):
             "CAMELS_NZ_PET": "PET",
             "CAMELS_NZ_Relative_Humidity": "Relative_Humidity",
         }
-        self._VAR_MAP = [
-            (
-                f"CAMELS_NZ_{freq}_{folder_suffix[stem]}",
-                f"{file_prefix}{prefix}",
-                col,
-                zarr_vn,
+        self._VAR_MAP = []
+        for stem, prefix, col, zarr_vn in self._VAR_MAP_STEMS:
+            subfolder = f"CAMELS_NZ_{freq}_{folder_suffix[stem]}"
+            # Release 5's daily PET archive contains one extra folder level.
+            if timestep == "D" and stem == "CAMELS_NZ_PET":
+                subfolder = f"{subfolder}/{subfolder}"
+            self._VAR_MAP.append(
+                (subfolder, f"{file_prefix}{prefix}", col, zarr_vn)
             )
-            for stem, prefix, col, zarr_vn in self._VAR_MAP_STEMS
-        ]
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_NZ(uri, timestep=timestep)
+            # Preserve hydrodataset's existing cache ownership: the wrapper
+            # builds its own NetCDF caches, so skip aqua-fetch's large cache.
+            self.aqua_fetch = CAMELS_NZ(
+                uri, timestep=timestep, to_netcdf=False
+            )
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -277,7 +140,15 @@ class CamelsNz(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"uparea": "area_km2"})
+        static = static.rename(
+            columns={
+                "uparea": "area_km2",
+                "latitude": "lat",
+                "longitude": "long",
+                "elevation": "elev_gauge_m",
+                "usaveslope": "slope_degrees",
+            }
+        )
         # NZ has no mean-precip attribute; derive p_mean from the timeseries
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
@@ -323,7 +194,15 @@ class CamelsNz(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"uparea": "area_km2"})
+        static = static.rename(
+            columns={
+                "uparea": "area_km2",
+                "latitude": "lat",
+                "longitude": "long",
+                "elevation": "elev_gauge_m",
+                "usaveslope": "slope_degrees",
+            }
+        )
         # NZ has no mean-precip attribute; derive p_mean from the timeseries
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
@@ -388,13 +267,33 @@ class CamelsNz(HydroDataset):
                 path = f"{ts_base}/{prefix}{stn}.csv".removeprefix("s3://")
                 try:
                     with fs.open(path) as fh:
-                        df = pd.read_csv(fh, index_col="time", parse_dates=True)
-                    if col in df.columns:
-                        # some station files carry duplicate timestamps, which
-                        # breaks reindex; keep the first occurrence
-                        df = df[~df.index.duplicated(keep="first")]
-                        df = df[[col]].reindex(all_times)
-                        data[i] = pd.to_numeric(df[col], errors="coerce").values
+                        df = pd.read_csv(fh, index_col=0, na_values=["NA  "])
+                    if col not in df.columns:
+                        continue
+                    # Release 5 uses ISO dates, except a few flow files with
+                    # day-first slash dates (mirror aqua-fetch's parser).
+                    first_date = str(df.index[0])
+                    if "/" in first_date:
+                        fmt = (
+                            "%d/%m/%Y %H:%M"
+                            if self.timestep == "H"
+                            else "%d/%m/%Y"
+                        )
+                    else:
+                        fmt = (
+                            "%Y-%m-%d %H:%M:%S"
+                            if self.timestep == "H"
+                            else "%Y-%m-%d"
+                        )
+                    df.index = pd.to_datetime(df.index, format=fmt)
+                    # Some station files carry duplicate timestamps, which
+                    # breaks reindex; keep the first occurrence.
+                    df = df[~df.index.duplicated(keep="first")]
+                    values = pd.to_numeric(df[col], errors="coerce")
+                    if col == "temperature":
+                        # Release 5 publishes temperature in Kelvin.
+                        values = values - 273.15
+                    data[i] = values.reindex(all_times).values
                 except Exception as e:
                     print(f"  WARN {stn}: {e}")
             root[zarr_vn][:] = data
@@ -406,11 +305,11 @@ class CamelsNz(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return f"camels_nz_{self.timestep.lower()}_attributes.nc"
+        return f"camels_nz_v5_{self.timestep.lower()}_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return f"camels_nz_{self.timestep.lower()}_timeseries.nc"
+        return f"camels_nz_v5_{self.timestep.lower()}_timeseries.nc"
 
     @property
     def default_t_range(self):

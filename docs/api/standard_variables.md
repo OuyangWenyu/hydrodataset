@@ -32,12 +32,25 @@ StandardVariable provides a unified naming system so users can request `Standard
 - **`EVAPORATION`**: Evaporation from water surfaces
 
 ### Radiation
-- **`SOLAR_RADIATION`**: Solar/shortwave radiation
+- **`SOLAR_RADIATION`**: Downward shortwave radiation (24-hour mean where aqua-fetch provides both 24-hour and daylight means)
+- **`SOLAR_RADIATION_DAYLIGHT`**: Daylight-period average downward shortwave radiation (for example, the Daymet `srad` variable in CAMELS-US)
 - **`SOLAR_RADIATION_MIN`**: Minimum solar radiation
 - **`SOLAR_RADIATION_MAX`**: Maximum solar radiation
+- **`SOLAR_RADIATION_MEDIAN`**: Median solar radiation
+- **`SOLAR_RADIATION_STD`**: Spatial standard deviation of solar radiation
 - **`THERMAL_RADIATION`**: Thermal/longwave radiation
 - **`THERMAL_RADIATION_MIN`**: Minimum thermal radiation
 - **`THERMAL_RADIATION_MAX`**: Maximum thermal radiation
+
+> Radiation names in aqua-fetch 1.2.1 follow
+> `<band><direction>rad_wm2[_<stat>][_<source>]`:
+> downward shortwave is `swdownrad_wm2*`, net shortwave is `swnetrad_wm2*`,
+> downward longwave is `lwdownrad_wm2*`, and net longwave is
+> `lwnetrad_wm2*`. Units are W m⁻² unless a dataset's mapping explicitly
+> states otherwise. In particular, some datasets publish net radiation for a
+> standard variable name that historically was mapped from downward
+> radiation; check the dataset's `_dynamic_variable_mapping` and the issue #31
+> migration notes when comparing releases.
 
 ### Snow
 - **`SNOW_WATER_EQUIVALENT`**: Snow water equivalent

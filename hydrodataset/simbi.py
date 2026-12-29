@@ -93,7 +93,7 @@ class simbi(HydroDataset):
         self.download = download
         # aqua_fetch only supports local paths
         if not self._is_cloud() and (download or self.is_data_ready()):
-            self.aqua_fetch = Simbi(uri, download=download)
+            self.aqua_fetch = Simbi(uri, download=download, to_netcdf=False)
 
     def is_data_ready(self):
         """Check for extracted local files without calling AquaFetch."""
@@ -105,7 +105,9 @@ class simbi(HydroDataset):
     def download_data_source(self):
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
-        self.aqua_fetch = Simbi(str(self.data_source_dir), download=True)
+        self.aqua_fetch = Simbi(
+            str(self.data_source_dir), download=True, to_netcdf=False
+        )
 
     def read_object_ids(self) -> np.ndarray:
         """Station IDs: the 24 catchments with boundary + static data.

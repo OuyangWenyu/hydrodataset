@@ -2,102 +2,107 @@
 
 ## Overview
 
-**CAMELS-NZ** is the New Zealand hydrological dataset implementation. New Zealand CAMELS dataset covering diverse climates from subtropical to alpine.
+**CAMELS-NZ** provides daily and hourly hydrometeorological data and catchment
+attributes for 369 catchments in New Zealand. The dataset wrapper follows
+aqua-fetch 1.2.1 and reads **release 5**.
 
 ## Dataset Information
 
 - **Region**: New Zealand
 - **Module**: `hydrodataset.camels_nz`
 - **Class**: `CamelsNz`
+- **Data version**: release 5
+- **Time scales**: daily (`D`, default) and hourly (`H`)
+- **Time span**: 1972-01-01 to 2024-08-02 (daily; meteorology starts 1972-01-03)
+- **Streamflow**: 1972-01-01 to 2024-04-01
+- **Hourly time zone**: New Zealand standard time (UTC+12)
 
 ## Features
 
 ### Static Attributes
-Static catchment attributes include:
-- Basin area
-- Mean precipitation
-- Topographic characteristics
-- Land cover information
-- Soil properties
-- Climate indices
+
+Static catchment attributes include, among others:
+
+- Basin area (`area`)
+- Mean precipitation (`p_mean`)
+- Topographic, land-cover, soil, climate and anthropogenic attributes
 
 ### Dynamic Variables
-Timeseries variables available (varies by dataset):
-- Streamflow
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+
+The standardized dynamic variables are:
+
+- `streamflow`
+- `precipitation`
+- `temperature_mean`
+- `potential_evapotranspiration`
+- `relative_humidity`
+
+Precipitation and potential evapotranspiration are reported in **mm per time
+step**: mm/day for daily data and mm/timestep (mm/hour) for hourly data.
+Temperature is served in degrees Celsius (converted from Kelvin by
+aqua-fetch). Relative humidity is in percent.
 
 ## Usage
 
-### Basic Usage
+### Basic Usage (Daily, Default)
 
 ```python
-from hydrodataset.camels_nz import CamelsNz
 from hydrodataset import resolve_data_path
+from hydrodataset.camels_nz import CamelsNz
 
-# Initialize dataset
 data_path = resolve_data_path("camels_nz")
-ds = CamelsNz(data_path)
+ds = CamelsNz(data_path)  # default timestep="D"
 
-# Get basin IDs
+# List available features
 basin_ids = ds.read_object_ids()
 print(f"Number of basins: {len(basin_ids)}")
-
-# Check available features
 print("Static features:", ds.available_static_features)
 print("Dynamic features:", ds.available_dynamic_features)
 
-# Read timeseries data
+# Read daily timeseries
 timeseries = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=ds.default_t_range,
-    var_lst=["streamflow", "precipitation"]
+    var_lst=["streamflow", "precipitation", "potential_evapotranspiration"],
 )
-print(timeseries)
 
-# Read attribute data
+# Read attributes
 attributes = ds.read_attr_xrdataset(
     gage_id_lst=basin_ids[:5],
-    var_lst=["area", "p_mean"]
+    var_lst=["area", "p_mean"],
 )
-print(attributes)
 ```
 
-### Reading Specific Variables
+### Hourly Data
+
+Pass `timestep="H"` explicitly. Hourly data requires the release-5 hourly
+archives (about 4.9 GB), which are separate from the daily archives.
 
 ```python
-# Read with specific time range
-ts_data = ds.read_ts_xrdataset(
-    gage_id_lst=basin_ids[:10],
-    t_range=["1990-01-01", "1995-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+ds_hourly = CamelsNz(data_path, timestep="H")
+
+hourly = ds_hourly.read_ts_xrdataset(
+    gage_id_lst=basin_ids[:5],
+    t_range=["2000-01-01", "2000-01-03"],
+    var_lst=["streamflow", "precipitation"],
 )
-
-# Read basin area
-areas = ds.read_area(gage_id_lst=basin_ids[:10])
-
-# Read mean precipitation
-mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ```
+
+The daily and hourly caches are stored separately using versioned filenames:
+
+```text
+camels_nz_v5_d_attributes.nc / camels_nz_v5_d_timeseries.nc
+camels_nz_v5_h_attributes.nc / camels_nz_v5_h_timeseries.nc
+```
+
+Cloud Zarr stores use the same `d` / `h` time-step suffix. To force one time
+scale, use `timestep="D"` or `timestep="H"`; the two caches never overwrite
+each other.
 
 ## Data Sources
 
-The dataset supports multiple data sources for certain variables. Check the class documentation for available sources and use tuple notation to specify:
-
-```python
-# Request specific data source
-ts_data = ds.read_ts_xrdataset(
-    gage_id_lst=basin_ids[:5],
-    t_range=["1990-01-01", "1995-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify ERA5-Land source
-        "streamflow"  # Use default source
-    ]
-)
-```
+CAMELS-NZ has one source for each standardized dynamic variable, so explicit
+source selection is not needed. Use the standard variable names listed above.
 
 ## API Reference
 

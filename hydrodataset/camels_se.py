@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -53,7 +53,7 @@ class CamelsSe(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_SE(uri)
+            self.aqua_fetch = CAMELS_SE(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -91,7 +91,12 @@ class CamelsSe(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"latitude_wgs84": "lat"})
+        static = static.rename(
+            columns={
+                "latitude_wgs84": "lat",
+                "longitude_wgs84": "long",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
@@ -211,7 +216,7 @@ class CamelsSe(HydroDataset):
         StandardVariable.TEMPERATURE_MEAN: {
             "default_source": "default",
             "sources": {
-                "default": {"specific_name": "airtemp_C_mean", "unit": "°C"},
+                "default": {"specific_name": "airtemp_c_mean", "unit": "°C"},
             },
         },
     }

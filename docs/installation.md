@@ -182,11 +182,11 @@ pip install hydrodataset
 
 ### AquaFetch dependency issues
 
-hydrodataset depends on the published `aqua-fetch` release (pinned as `aqua-fetch[all]>=1.1.0`). If you encounter issues, reinstall with:
+hydrodataset depends on the published `aqua-fetch` release (pinned as `aqua-fetch[all]>=1.2.1`). If you encounter issues, reinstall with:
 
 ```bash
 # Ensure the pinned aqua-fetch release is installed
-pip install "aqua-fetch[all]>=1.1.0"
+pip install "aqua-fetch[all]>=1.2.1"
 ```
 
 ### Storage root not configured
@@ -218,6 +218,23 @@ A missing or empty file yields an empty config; path resolution then fails with 
 ```bash
 pip install --upgrade hydrodataset
 ```
+
+### Upgrading from aqua-fetch 1.1.0 or older dataset releases
+
+This release uses aqua-fetch 1.2.1 and updated dataset defaults, including
+CAMELS-GB v2, CAMELS-BR 1.2, CAMELS-CL 2022, CAMELS-CH 0.9, CAMELS-COL 2026,
+CAMELS-FI 1.2.0, CAMELS-FR 3.2, CAMELS-IND 2.2, CAMELS-LUX 2.1, CAMELS-NZ
+release 5, and LamaHIce 1.5. Several radiation names and units also changed.
+
+After upgrading:
+
+1. Delete local `*_attributes.nc` / `*_timeseries.nc` caches for affected
+   datasets, or use the new versioned filenames where provided. Old caches
+   may otherwise contain old feature names, units or values.
+2. Regenerate and verify any cloud Zarr stores from the new raw data before
+   relying on them.
+3. Check `CamelsNz`: the default time step is now daily (`D`). Pass
+   `timestep="H"` explicitly for hourly data.
 
 ### Upgrade from an old hydro_setting.yml format
 

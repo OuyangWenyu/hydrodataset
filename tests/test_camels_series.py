@@ -962,6 +962,7 @@ def test_read_camels_br_attr_xrdataset():
     csv_path = os.path.join(
         data_path,
         "CAMELS_BR",
+        "1.2",
         "01_CAMELS_BR_attributes",
         "01_CAMELS_BR_attributes",
         "camels_br_topography.txt",
@@ -989,6 +990,7 @@ def test_read_camels_br_timeseries_xrdataset():
     file_path = os.path.join(
         data_path,
         "CAMELS_BR",
+        "1.2",
         "03_CAMELS_BR_streamflow_selected_catchments",
         "03_CAMELS_BR_streamflow_selected_catchments",
         "10500000_streamflow.txt",

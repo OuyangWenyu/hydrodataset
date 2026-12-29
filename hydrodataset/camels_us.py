@@ -114,6 +114,13 @@ class CAMELS_US(_AquaFetchCAMELS_US):
             if col in stn_df.columns:
                 stn_df[col] *= fact
 
+        # Daymet srad is averaged over the daylight period; derive the 24-h mean
+        # canonical feature (same as aqua-fetch 1.2.1).
+        if "swdownrad_wm2_daylight" in stn_df.columns and "dayl(s)" in stn_df.columns:
+            stn_df["swdownrad_wm2"] = (
+                stn_df["swdownrad_wm2_daylight"] * stn_df["dayl(s)"] / 86400.0
+            )
+
         return stn_df
 
 
@@ -151,7 +158,9 @@ class CamelsUs(HydroDataset):
         if self._is_cloud():
             raise AttributeError("AquaFetch requires a local CAMELS_US directory")
         if self._aqua_fetch is None:
-            self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=False)
+            self._aqua_fetch = CAMELS_US(
+                str(self.data_source_dir), download=False, to_netcdf=False
+            )
         return self._aqua_fetch
 
     @aqua_fetch.setter
@@ -162,7 +171,9 @@ class CamelsUs(HydroDataset):
         """Explicitly fetch missing CAMELS-US files to local storage."""
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
-        self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=True)
+        self._aqua_fetch = CAMELS_US(
+            str(self.data_source_dir), download=True, to_netcdf=False
+        )
 
     def is_data_ready(self):
         """Check local raw layout or an explicitly bound cache, without fetching."""
@@ -506,7 +517,7 @@ class CamelsUs(HydroDataset):
         # Rename to match _dynamic_variable_mapping specific names so reading works without remapping
         _fm_rename = {
             "prcp_mm": "pcp_mm",
-            "srad_wm2": "solrad_wm2",
+            "srad_wm2": "swdownrad_wm2_daylight",
             "tmax_c": "airtemp_c_max",
             "tmin_c": "airtemp_c_min",
             "vp_pa": "vp_hpa",
@@ -606,6 +617,11 @@ class CamelsUs(HydroDataset):
                     fm_cols[raw_vn].get(s, pd.Series(np.nan, index=all_times)).reindex(all_times).values,
                     dims=["time"], coords={"time": all_times})
                  for s in stations], dim="basin")
+        # Daymet srad is a daylight-period mean; derive the 24-h mean to match
+        # the local cache and aqua-fetch 1.2.1 canonical feature names/values.
+        ds_vars["swdownrad_wm2"] = (
+            ds_vars["swdownrad_wm2_daylight"] * ds_vars["dayl"] / 86400.0
+        )
         # PET/ET keep their raw names so read_ts_xrdataset (which matches on the
         # specific_name "PET"/"ET" verbatim) finds them, matching the local NC.
         for name, records in (("PET", pet_records), ("ET", et_records)):
@@ -684,61 +700,54 @@ class CamelsUs(HydroDataset):
             "default_source": "usgs",
             "sources": {"usgs": {"specific_name": "q_cms_obs", "unit": "m^3/s"}},
         },
-        # TODO: For maurer and nldas, we have not checked the specific names and units.
         StandardVariable.PRECIPITATION: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "pcp_mm", "unit": "mm/day"},
-                "maurer": {"specific_name": "prcp_maurer", "unit": "mm/day"},
-                "nldas": {"specific_name": "prcp_nldas", "unit": "mm/day"},
             },
         },
         StandardVariable.TEMPERATURE_MAX: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "airtemp_c_max", "unit": "°C"},
-                "maurer": {"specific_name": "tmax_maurer", "unit": "°C"},
-                "nldas": {"specific_name": "tmax_nldas", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MIN: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "airtemp_c_min", "unit": "°C"},
-                "maurer": {"specific_name": "tmin_maurer", "unit": "°C"},
-                "nldas": {"specific_name": "tmin_nldas", "unit": "°C"},
             },
         },
         StandardVariable.DAYLIGHT_DURATION: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "dayl", "unit": "s"},
-                "maurer": {"specific_name": "dayl_maurer", "unit": "s"},
-                "nldas": {"specific_name": "dayl_nldas", "unit": "s"},
             },
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "daymet",
             "sources": {
-                "daymet": {"specific_name": "solrad_wm2", "unit": "W/m^2"},
-                "maurer": {"specific_name": "srad_maurer", "unit": "W/m^2"},
-                "nldas": {"specific_name": "srad_nldas", "unit": "W/m^2"},
+                "daymet": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
+            },
+        },
+        StandardVariable.SOLAR_RADIATION_DAYLIGHT: {
+            "default_source": "daymet",
+            "sources": {
+                "daymet": {"specific_name": "swdownrad_wm2_daylight", "unit": "W/m^2"},
             },
         },
         StandardVariable.SNOW_WATER_EQUIVALENT: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "swe_mm", "unit": "mm/day"},
-                "maurer": {"specific_name": "swe_maurer", "unit": "mm/day"},
-                "nldas": {"specific_name": "swe_nldas", "unit": "mm/day"},
             },
         },
         StandardVariable.VAPOR_PRESSURE: {
             "default_source": "daymet",
             "sources": {
-                "daymet": {"specific_name": "vp_hpa", "unit": "hPa"},
-                "maurer": {"specific_name": "vp_maurer", "unit": "hPa"},
-                "nldas": {"specific_name": "vp_nldas", "unit": "hPa"},
+                # Daymet vp_pa keeps its existing cache name, but the values
+                # in the source (and local cache) are Pa.
+                "daymet": {"specific_name": "vp_hpa", "unit": "Pa"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {

@@ -84,6 +84,11 @@ Cache files are stored in the `cache` directory specified in your `hydro_setting
 {cache_directory}/{dataset}_attributes.nc
 ```
 
+Newer dataset wrappers may add a version or time-step token to the name, for
+example `camels_ch_v0.9_attributes.nc`, `camels_lux_v2.1_timeseries.nc`, or
+`camels_nz_v5_d_timeseries.nc`. Check the files in your cache directory rather
+than assuming the plain `{dataset}_*` pattern.
+
 ### The first data access is slow. Is this normal?
 
 Yes! The first access:
@@ -103,6 +108,15 @@ rm ~/data/cache/camels_us_attributes.nc
 ```
 
 Next access will regenerate the cache.
+
+### Do I need to delete caches after upgrading aqua-fetch or hydrodataset?
+
+Yes, when the dataset version or feature schema changed. Old caches are not
+invalidated automatically for every dataset, so they can silently return old
+feature names, units, values, or time ranges. Delete the relevant local
+`*_attributes.nc` and `*_timeseries.nc` caches after upgrading, or use the
+versioned filenames introduced for updated datasets. Cloud Zarr stores must be
+regenerated from the new raw data as well.
 
 ## Cloud Access
 
@@ -132,6 +146,15 @@ s3://<bucket>/zarr/{dataset}_attributes.zarr
 ```
 
 They are generated automatically on first read and use consolidated metadata (`.zmetadata`).
+
+### Can I use cloud reads with a read-only OSS account?
+
+Not yet guaranteed. Cloud reads are not strictly read-only: if a Zarr group is
+missing or invalid, the read path can automatically call `cache_*_to_zarr()`,
+and may remove an existing target prefix before rebuilding it. Passing
+`download=False` does not disable this behavior. Use writable credentials for
+cache generation, pre-build the Zarr stores first, or wait for the read-only,
+version-pinned cloud API tracked in issue #34.
 
 ### The first cloud read is slow. Is this normal?
 

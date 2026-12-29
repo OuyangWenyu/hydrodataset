@@ -1,4 +1,4 @@
-﻿"""
+"""
 Author: Yimeng Zhang
 Date: 2025-10-19 19:40:08
 LastEditTime: 2025-10-19 19:54:34
@@ -13,6 +13,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 from hydrodataset import HydroDataset, StandardVariable
 from aqua_fetch import CAMELS_DK
 
@@ -63,7 +64,7 @@ class CamelsDk(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_DK(uri)
+            self.aqua_fetch = CAMELS_DK(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -81,6 +82,8 @@ class CamelsDk(HydroDataset):
 
     def cache_attributes_to_zarr(self) -> None:
         import zarr
+        from aqua_fetch._geom_utils import tmerc_to_wgs84
+
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
         dfs = []
@@ -98,7 +101,29 @@ class CamelsDk(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"catch_area": "area_km2", "catch_outlet_lat": "lat"})
+        static = static.rename(
+            columns={
+                "catch_area": "area_km2",
+                "catch_outlet_lat": "lat",
+                "catch_outlet_lon": "long",
+                "slope_mean": "slope_mkm1",
+            }
+        )
+        # The published coordinates are EPSG:25832 metres and catch_area is
+        # m^2.  Convert them to WGS84 degrees / km^2, matching the local cache.
+        lat, lon = tmerc_to_wgs84(
+            static["long"].to_numpy(float),
+            static["lat"].to_numpy(float),
+            lon_0=9.0,
+            k0=0.9996,
+            false_easting=500000.0,
+            false_northing=0.0,
+        )
+        static["lat"] = lat
+        static["long"] = lon
+        static["area_km2"] = pd.to_numeric(
+            static["area_km2"], errors="coerce"
+        ) * 1e-6
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
@@ -115,6 +140,29 @@ class CamelsDk(HydroDataset):
         root.attrs["coordinates"] = "basin"
         self._write_zarr_units(root, "static")
         print(f"Attributes zarr written to: {out}")
+
+    def cache_attributes_xrdataset(self):
+        """Build the local attribute cache and convert DK coordinates/area."""
+        from aqua_fetch._geom_utils import tmerc_to_wgs84
+
+        super().cache_attributes_xrdataset()
+        path = self.cache_dir.joinpath(self._attributes_cache_filename)
+        ds = xr.open_dataset(path).load()
+        ds.close()
+        lat, lon = tmerc_to_wgs84(
+            ds["long"].values.astype(float),
+            ds["lat"].values.astype(float),
+            lon_0=9.0,
+            k0=0.9996,
+            false_easting=500000.0,
+            false_northing=0.0,
+        )
+        ds["lat"] = ds["lat"].copy(data=lat)
+        ds["long"] = ds["long"].copy(data=lon)
+        ds["area_km2"] = (
+            ds["area_km2"].astype("float64") * 1e-6
+        )
+        ds.to_netcdf(path)
 
     def cache_timeseries_to_zarr(self) -> None:
         import zarr
@@ -167,7 +215,7 @@ class CamelsDk(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_dk_attributes.nc"
+        return "camels_dk_v2_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):

@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -22,7 +22,8 @@ class CamelsLux(HydroDataset):
         "RR_flag_rad": "rr_flag_rad",
         "RR_stn":   "pcp_mm_station",
         "tp":       "pcp_mm_era5",
-        "t2m":      "airtemp_c_mean",
+        "t2m":      "airtemp_c_mean_era5",
+        "T_stn":    "airtemp_c_mean_station",
         "PET_Oudin":"pet_mm_oudin",
         "PET_PM":   "pet_mm_pm",
         "cape":     "cape",
@@ -61,35 +62,11 @@ class CamelsLux(HydroDataset):
     def __init__(
         self, uri: str, region: Optional[str] = None, download: bool = False
     ) -> None:
-        """Initialize CAMELS_LUX dataset.
-
-        Args:
-            uri: Path to the data directory
-            region: Geographic region identifier (optional)
-            download: Whether to download data automatically (default: False)
-        """
         super().__init__(uri)
         self.region = region
         self.download = download
-        if str(uri).startswith("s3://"):
-            return
-        try:
-            self.aqua_fetch = CAMELS_LUX(uri)
-        except Exception as e:
-            print(e)
-            check_zip_extract = False
-            # The zip files that should be downloaded for CAMELS-LUX
-            zip_files = ["CAMELS-LUX.zip", "CAMELS-LUX_shapefiles.zip"]
-            for filename in tqdm(zip_files, desc="Checking zip files"):
-                extracted_dir = self.data_source_dir.joinpath(
-                    "CAMELS_LUX", filename[:-4]
-                )
-                if not extracted_dir.exists():
-                    check_zip_extract = True
-                    break
-            if check_zip_extract:
-                hydro_file.zip_extract(self.data_source_dir.joinpath("CAMELS_LUX"))
-            self.aqua_fetch = CAMELS_LUX(uri)
+        if not str(uri).startswith("s3://"):
+            self.aqua_fetch = CAMELS_LUX(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -100,8 +77,8 @@ class CamelsLux(HydroDataset):
         else:
             names = os.listdir(os.path.join(uri, *ts_rel.split("/")))
         ids = sorted(
-            n.replace("CAMELS_LUX_hydromet_timeseries_", "").replace(".csv", "")
-            for n in names if n.startswith("CAMELS_LUX_hydromet_timeseries_")
+            n.replace("CAMELS_LUX_hydromet_timeseries__daily_", "").replace(".csv", "")
+            for n in names if n.startswith("CAMELS_LUX_hydromet_timeseries__daily_")
         )
         return np.array(ids)
 
@@ -124,6 +101,14 @@ class CamelsLux(HydroDataset):
         static = static.loc[~static.index.duplicated(keep="first")]
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
+        static = static.rename(columns={
+            "Lat": "lat", "Lon": "long", "SLOPE_MEAN": "slope_degree",
+            "Z_MEAN": "elev_catch_m", "grassland": "grass_frac",
+            "agricultural_land": "crop_frac", "urban": "urban_frac",
+        })
+        for col in ("grass_frac", "crop_frac", "urban_frac"):
+            if col in static.columns:
+                static[col] = pd.to_numeric(static[col], errors="coerce") * 0.01
         static.columns = self._clean_feature_names(list(static.columns))
         if "p_mean" not in static.columns:
             static["p_mean"] = self._p_mean_from_precip(static.index)
@@ -159,14 +144,17 @@ class CamelsLux(HydroDataset):
         data: dict[str, np.ndarray] = {vn: np.full((n, nt), np.nan) for vn in all_vars}
         print(f"Reading {n} stations from OSS...")
         for i, stn in enumerate(tqdm(stations, desc="CAMELS_LUX zarr")):
-            path = f"{ts_base}/CAMELS_LUX_hydromet_timeseries_{stn}.csv".removeprefix("s3://")
+            path = f"{ts_base}/CAMELS_LUX_hydromet_timeseries__daily_{stn}.csv".removeprefix("s3://")
             try:
                 with fs.open(path) as fh:
-                    df = pd.read_csv(fh, index_col="Date", parse_dates=True)
+                    df = pd.read_csv(fh, index_col=0, parse_dates=True)
                 df = df.reindex(all_times)
                 for raw_col, zarr_vn in self._COL_MAP.items():
                     if raw_col in df.columns:
-                        data[zarr_vn][i] = pd.to_numeric(df[raw_col], errors="coerce").values
+                        vals = pd.to_numeric(df[raw_col], errors="coerce").values
+                        if raw_col == "q":
+                            vals = vals * 1000.0  # kg/kg -> g/kg
+                        data[zarr_vn][i] = vals
             except Exception as e:
                 print(f"  WARN {stn}: {e}")
 
@@ -194,15 +182,15 @@ class CamelsLux(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_lux_attributes.nc"
+        return "camels_lux_v2.1_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return "camels_lux_timeseries.nc"
+        return "camels_lux_v2.1_timeseries.nc"
 
     @property
     def default_t_range(self):
-        return ["2004-01-01", "2021-12-31"]
+        return ["2004-11-01", "2021-10-31"]
 
     def cache_attributes_xrdataset(self):
         """Override base method to add calculated p_mean from precipitation timeseries.
@@ -300,14 +288,15 @@ class CamelsLux(HydroDataset):
         StandardVariable.TEMPERATURE_MEAN: {
             "default_source": " era5",
             "sources": {
-                " era5": {"specific_name": "airtemp_C_mean", "unit": "°C"},
+                " era5": {"specific_name": "airtemp_c_mean_era5", "unit": "°C"},
+                "station": {"specific_name": "airtemp_c_mean_station", "unit": "°C"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "oudin",
             "sources": {
-                "oudin": {"specific_name": "pet_mm_oudin", "unit": "mm"},
-                "penman_monteith": {"specific_name": "pet_mm_pm", "unit": "mm"},
+                "oudin": {"specific_name": "pet_mm_oudin", "unit": "mm/day"},
+                "penman_monteith": {"specific_name": "pet_mm_pm", "unit": "mm/day"},
             },
         },
         StandardVariable.RELATIVE_HUMIDITY: {
@@ -319,7 +308,7 @@ class CamelsLux(HydroDataset):
         StandardVariable.SPECIFIC_HUMIDITY: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "spechum_gkg", "unit": "kg/kg"},
+                "observations": {"specific_name": "spechum_gkg", "unit": "g/kg"},
             },
         },
         StandardVariable.WIND_SPEED: {

@@ -255,6 +255,12 @@ Notes:
 - The config file lives in your home directory (`~/hydro_setting.yml`). A project-level `.hydro_setting.yml` in the project root is also supported and overrides user-level settings.
 - `storage.s3.*` contains credentials — never commit it to a repository.
 - Readers constructed with an `s3://` URI skip local path validation and are treated as cloud readers (`_is_cloud()`).
+- **Read-only caveat:** cloud reads are not strictly read-only yet. If a Zarr
+  group is missing or invalid, a normal read can automatically call
+  `cache_*_to_zarr()` and may remove an existing remote prefix first; this is
+  independent of the `download` flag. Pre-build cloud caches before using
+  read-only credentials. A version-pinned read-only API is tracked in issue
+  #34.
 
 ## Supported Datasets
 
@@ -264,23 +270,23 @@ hydrodataset currently provides unified access to **27 hydrological datasets** a
 |-------------|-------|---------------------|--------------|---------|---------|-----------|--------------|------|
 | BULL | [Paper](https://www.nature.com/articles/s41597-024-03594-5) / [Code](https://github.com/UW-Hydro/VIC/tree/support/VIC.4.2.d) | Daily | [Version 3](https://zenodo.org/records/10844207) (code) / [Version 2](https://zenodo.org/records/10629809) (data) | Spain | 484 | 1951-01-02 to 2021-12-31 | 2024-03-10 | 2.2G |
 | CAMELS-AUS | [Paper (V1)](https://essd.copernicus.org/articles/13/3847/2021/) / [Paper (V2)](https://essd.copernicus.org/preprints/essd-2024-263/) | Daily | [Version 1](https://doi.pangaea.de/10.1594/PANGAEA.921850?format=html#download) / [Version 2](https://zenodo.org/records/14289037) | Australia | 561 | 1950-01-01 to 2022-03-31 | 2024-12 | 2.1G |
-| CAMELS-BR | [Paper](https://doi.org/10.5194/essd-12-2075-2020) | Daily | [Version 1.2](https://zenodo.org/records/15025488) / [Version 1.1](https://zenodo.org/records/3964745#.YA6rUxZS-Uk) | Brazil | 897 | 1980-01-01 to 2024-10-22 | 2025-03-21 | 1.4G |
-| CAMELS-CH | [Paper](https://essd.copernicus.org/articles/15/5755/2023/) | Daily | [Version 0.9](https://doi.org/10.5281/zenodo.7784632) / [Version 0.6](https://zenodo.org/records/7957061) | Switzerland | 331 | 1981-01-01 to 2020-12-31 | 2025-03-14 | 793.1M |
-| CAMELS-CL | [Paper](https://hess.copernicus.org/articles/22/5817/2018) | Daily | [Dataset](https://doi.org/10.1594/PANGAEA.894885) | Chile | 516 | 1913-02-15 to 2018-03-09 | 2018-09-28 | 208M |
-| CAMELS-COL | [Paper](https://essd.copernicus.org/preprints/essd-2025-200/) | Daily | [Version 2](https://zenodo.org/records/15554735) | Colombia | 347 | 1981-05 to 2022-12 | 2025-05 | 80.9M |
+| CAMELS-BR | [Paper](https://doi.org/10.5194/essd-12-2075-2020) | Daily | [Version 1.2](https://zenodo.org/records/15025488) / [Version 1.1](https://zenodo.org/records/3964745#.YA6rUxZS-Uk) | Brazil | 897 | 1980-01-01 to 2024-12-31 | 2025-03-21 | 1.4G |
+| CAMELS-CH | [Paper](https://essd.copernicus.org/articles/15/5755/2023/) | Daily / Hourly | [Version 0.9](https://doi.org/10.5281/zenodo.7784632) / [Version 0.6](https://zenodo.org/records/7957061) | Switzerland | 331 | 1981-01-01 to 2020-12-31 | 2025-03-14 | 793.1M |
+| CAMELS-CL | [Paper](https://hess.copernicus.org/articles/22/5817/2018) | Daily | [Version 2022](https://www.cr2.cl/datos-informacion-integrada-por-cuencas/) | Chile | 516 | 1900-01-01 to 2021-06-22 | 2022-01 | 288M |
+| CAMELS-COL | [Paper](https://essd.copernicus.org/preprints/essd-2025-200/) | Daily | [Version 2026](https://zenodo.org/records/18794895) | Colombia | 346 | 1981-01-01 to 2022-12-31 | 2026-02 | 199M |
 | CAMELS-DE | [Paper](https://essd.copernicus.org/preprints/essd-2024-318/) | Daily | [Version 1.1](https://zenodo.org/records/16755906) / [Version 0.1](https://zenodo.org/records/12733968) | Germany | 1582 | 1951-01-01 to 2020-12-31 | 2025-08-07 | 2.2G |
 | CAMELS-DK | [Paper](https://essd.copernicus.org/preprints/essd-2024-292/) | Daily | [Version 6.0](https://dataverse.geus.dk/dataset.xhtml?persistentId=doi%3A10.22008%2FFK2%2FAZXSYP&fileAccess=Public) | Denmark | 304 | 1989-01-02 to 2023-12-31 | 2025-02-14 | 1.41G |
-| CAMELS-FI | [Meeting](https://meetingorganizer.copernicus.org/EGU25/EGU25-18296.html?pdf) | Yearly/Daily | [Version 1.0.1](https://zenodo.org/records/16257216) | Finland | 320 | 1961-01-01 to 2023-12-31 | 2025-07 | 382M |
+| CAMELS-FI | [Meeting](https://meetingorganizer.copernicus.org/EGU25/EGU25-18296.html?pdf) | Daily | [Version 1.2.0](https://zenodo.org/records/20225368) | Finland | 320 | 1961-01-01 to 2023-12-31 | 2026 | 382M |
 | CAMELS-FR | [Paper](https://essd.copernicus.org/articles/17/1461/2025/essd-17-1461-2025.html) | Daily/Monthly/Yearly | [Version 3.2](https://entrepot.recherche.data.gouv.fr/dataset.xhtml?persistentId=doi:10.57745/WH7FJR&version=3.2) / [Version 3](https://entrepot.recherche.data.gouv.fr/dataset.xhtml?persistentId=doi:10.57745/WH7FJR) | France | 654 | 1970-01-01 to 2021-12-31 | 2025-08-12 | 364M |
-| CAMELS-GB | [Paper](https://essd.copernicus.org/articles/12/2459/2020/) | Daily | [Dataset](https://doi.org/10.5285/8344e4f3-d2ea-44f5-8afa-86d2987543a9) | United Kingdom | 671 | 1970-10-01 to 2015-09-30 | 2025-05 (new data link) | 244M |
+| CAMELS-GB | [Paper (v2)](https://doi.org/10.5194/essd-18-4345-2026) | Daily / Hourly | [Version 2](https://doi.org/10.5285/9a46d428-958f-4ac1-86eb-94eee70c0955) | United Kingdom | 671 | 1970-10-01 to 2022-09-30 | 2026 | 0.8G |
 | CAMELS-IND | [Paper](https://doi.org/10.5194/essd-17-461-2025) | Daily | [Version 2.2](https://zenodo.org/records/14999580) | India | 472 (242 sufficient flow) | 1980-01-01 to 2020-12-31 | 2025-03-13 | 529.4M |
-| CAMELS-LUX | [Paper](https://essd.copernicus.org/preprints/essd-2024-482/) | Hourly/Daily | [Version 1.1](https://zenodo.org/records/14910359) | Luxembourg | 56 | 2004-11-01 to 2021-10-31 | 2024-09-27 | 1.4G |
+| CAMELS-LUX | [Paper](https://essd.copernicus.org/preprints/essd-2024-482/) | Daily / Hourly / 15Min | [Version 2.1](https://zenodo.org/records/18776538) | Luxembourg | 56 | 2004-11-01 to 2021-10-31 | 2026-02 | 881M |
 | CAMELS-PE | [Paper](https://essd.copernicus.org/preprints/essd-2026-386/) | Daily | [Version 1.0.1](https://zenodo.org/records/21195425) | Peru | 136 | 1981-01-01 to 2025-12-31 | 2026-07-04 | 121.4M |
-| CAMELS-NZ | [Paper](https://essd.copernicus.org/preprints/essd-2025-244/) | Hourly/Daily | [Version 2](https://figshare.canterbury.ac.nz/articles/dataset/CAMELS-NZ_Hydrometeorological_time_series_and_landscape_attributes_for_Aotearoa_New_Zealand/28827644) / [Version 1](https://figshare.canterbury.ac.nz/articles/dataset/CAMELS-NZ_Hydrometeorological_time_series_and_landscape_attributes_for_Aotearoa_New_Zealand/28827644/1) | New Zealand | 369 | 1972-01-01 to 2024-08-02 | 2025-08-05 | 4.81G |
+| CAMELS-NZ | [Paper](https://essd.copernicus.org/preprints/essd-2025-244/) | Daily / Hourly | [Release 5](https://doi.org/10.26021/canterburynz.28827644.v5) | New Zealand | 369 | 1972-01-01 to 2024-08-02 | 2026 | 315M (D) / 4.9G (H) |
 | CAMELS-SE | [Paper](https://rmets.onlinelibrary.wiley.com/doi/full/10.1002/gdj3.239) | Daily | [Version 1](https://snd.se/sv/catalogue/dataset/2023-173/1) | Sweden | 50 | 1961-2020 | 2024-02 | 16.19M |
 | CAMELS-US | [Paper](https://hess.copernicus.org/articles/21/5293/2017/) | Daily | [Version 1.2](https://zenodo.org/records/15529996) | United States | 671 | 1980-2014 | 2022-06-24 | 14.6G |
 | CAMELSH-KR | - | Hourly | [Version 1](https://zenodo.org/records/15073264) | South Korea | 178 | 2000-2019 | 2025-03-23 | 3.1G |
-| CAMELSH | [Paper](https://www.nature.com/articles/s41597-025-05612-6) | Hourly | [Version 6](https://zenodo.org/records/16729675) + [3](https://zenodo.org/records/15070091) + [2](https://zenodo.org/records/15066778) | United States | 9008 | 1980-2024 | 2025-08-14 | 4.2G+3.57G+2.18G |
+| CAMELSH | [Paper](https://www.nature.com/articles/s41597-025-05612-6) | Hourly | [Version 6](https://zenodo.org/records/16729675) + [3](https://zenodo.org/records/15070091) + [2](https://zenodo.org/records/15066778) | United States | 5767 | 1980-2024 | 2025-08-14 | 4.2G+3.57G+2.18G |
 | Caravan-DK | [Paper](https://essd.copernicus.org/articles/17/1551/2025/essd-17-1551-2025-discussion.html) | Daily | [Version 7](https://zenodo.org/records/15200118) / [Version 5](https://zenodo.org/records/7962379) | Denmark | 308 | 1981-01-02 to 2020-12-31 | 2025-04-11 | 521.6M |
 | Caravan | [Paper](https://www.nature.com/articles/s41597-023-01975-w) / [Code](https://github.com/kratzert/Caravan/) | Daily | [Version 0.3](https://zenodo.org/record/7944025) | Global | 16299 | 1950-2023 | 2023-05 | 24.8G |
 | EStream | [Paper](https://www.nature.com/articles/s41597-024-03706-1) / [Code](https://github.com/thiagovmdon/EStreams) | Daily (weekly, monthly, yearly available) | [Version 1.3](https://zenodo.org/records/15756335) / [Version 1.1](https://zenodo.org/records/13961394) | Europe | 17130 | 1950-01-01 to 2023-06-30 | 2025-06-30 | 12.3G |
@@ -306,8 +312,8 @@ ds.read_ts_xrdataset(...)                     # Read timeseries
 ### ⚡ Fast Caching (NetCDF locally, Zarr on cloud)
 
 First access processes and caches data; all subsequent reads are instant:
-- **Local**: NetCDF files `{dataset}_timeseries.nc` / `{dataset}_attributes.nc`
-- **Cloud**: Zarr stores `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` (with consolidated metadata)
+- **Local**: NetCDF files such as `{dataset}_timeseries.nc` / `{dataset}_attributes.nc` (some datasets add a version or time-step suffix)
+- **Cloud**: Zarr stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` (with consolidated metadata; updated dataset wrappers may use versioned names such as `camels_ch_v0.9_*` or `camels_nz_v5_d_*`)
 - Configured via `~/hydro_setting.yml` (`storage.cache` locally, `storage.s3` for cloud)
 
 ### 🔄 Standardized Variable Names

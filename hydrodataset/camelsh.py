@@ -64,7 +64,7 @@ class Camelsh(HydroDataset):
 
     @property
     def default_t_range(self):
-        return ["1980-01-01", "2024-12-31"]
+        return ["1980-01-01", "2024-12-31 23:00"]
 
     def read_object_ids(self) -> np.ndarray:
         """List station IDs from Hourly2/Hourly2/ directory (local or OSS)."""
@@ -117,6 +117,11 @@ class Camelsh(HydroDataset):
         static = static.rename(columns=static_map)
         static.columns = self._clean_feature_names(list(static.columns))
         static.index.name = "basin"
+        # Attribute files contain every gauge in the source release, while the
+        # Hourly2 timeseries covers 5767 stations.  Restrict the attribute
+        # zarr to the same station axis as the timeseries.
+        stations = [str(s) for s in self.read_object_ids().tolist()]
+        static = static.reindex(stations)
 
         ids = static.index.tolist()
         n = len(ids)
@@ -125,11 +130,12 @@ class Camelsh(HydroDataset):
 
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
-            vals = (
-                static[col].values.astype(str)
-                if static[col].dtype == object
-                else static[col].values
-            )
+            if static[col].dtype == object:
+                vals = np.asarray(
+                    static[col].where(static[col].notna(), "").astype(str), dtype=str
+                )
+            else:
+                vals = static[col].values
             arr = root.create_array(col, shape=(n,), chunks=(n,), dtype=vals.dtype)
             arr[:] = vals
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
@@ -169,14 +175,14 @@ class Camelsh(HydroDataset):
         StandardVariable.LONGWAVE_SOLAR_RADIATION: {
             "default_source": "nldas",
             "sources": {
-                "nldas": {"specific_name": "lwdown", "unit": "W/m^2"},
+                "nldas": {"specific_name": "lwdownrad_wm2", "unit": "W/m^2"},
             },
         },
         # Shortwave radiation flux downwards (surface)
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "nldas",
             "sources": {
-                "nldas": {"specific_name": "swdown", "unit": "W/m^2"},
+                "nldas": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
         # unit in aquafetch is mm/day.in paper is kg/m^2
@@ -258,6 +264,8 @@ class Camelsh(HydroDataset):
             "Tair": "airtemp_C_mean",
             "PotEvap": "pet_mm",
             "Rainf": "pcp_mm",
+            "SWdown": "swdownrad_wm2",
+            "LWdown": "lwdownrad_wm2",
             "streamflow": "q_cms_obs",
         }
 
@@ -292,7 +300,7 @@ class Camelsh(HydroDataset):
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
-        chunk_t = 24 * 365 * 9  # 9-year hourly chunk (~378 MiB with chunk_b=1200)
+        chunk_t = 24 * 365 * 2  # 2-year hourly chunk (~1 GiB with chunk_b=1200)
         chunk_b = min(batch_size, n)
 
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -320,6 +328,15 @@ class Camelsh(HydroDataset):
             print("Pre-allocation done.")
         else:
             print(f"Resuming existing zarr store at {out}")
+            self._zarr_ensure_dynamic_vars(
+                root,
+                cleaned_var_lst,
+                n,
+                nt,
+                chunk_b,
+                chunk_t,
+                dtype="float32",
+            )
 
         progress = root["_progress"]
         n_batches = (n + batch_size - 1) // batch_size

@@ -1,4 +1,4 @@
-﻿"""
+"""
 Author: Wenyu Ouyang
 Date: 2025-10-31
 LastEditTime: 2025-10-31
@@ -9,166 +9,13 @@ Copyright (c) 2023-2026 Wenyu Ouyang. All rights reserved.
 """
 
 import os
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import pandas as pd
 from hydrodataset import HydroDataset, StandardVariable
 from aqua_fetch import CAMELS_IND
-from hydroutils import hydro_file
 from tqdm import tqdm
-
-
-class CustomCAMELS_IND(CAMELS_IND):
-    """Custom CAMELS_IND class that supports the latest dataset version.
-
-    This class overrides the default CAMELS_IND implementation to support
-    the new file structure and naming conventions in the latest dataset version.
-    Defined at module level to ensure proper pickle serialization for multiprocessing.
-    """
-
-    url = "https://zenodo.org/records/14999580"
-
-    def __init__(self, uri):
-        """Custom initialization that uses the new file structure and names."""
-        import pandas as pd
-
-        # Don't call parent __init__ to avoid reading old file names
-        # Manually set necessary attributes required by RainfallRunoff
-        self.path = uri
-        self._actual_data_path = uri
-        self.name = "CAMELS_IND"
-        self.timestep = "D"  # Daily timestep
-        self.processes = None  # Use default multiprocessing
-        self.verbosity = 0  # No verbose output
-        self.to_netcdf = False  # Don't auto-convert to netCDF
-
-        # Determine the CAMELS_IND directory path for reading files
-        if os.path.basename(uri).upper() == "CAMELS_IND":
-            camels_ind_dir = uri
-        else:
-            # uri is the parent directory, try both uppercase and lowercase
-            possible_paths = [
-                os.path.join(uri, "CAMELS_IND"),
-                os.path.join(uri, "camels_ind"),
-            ]
-            camels_ind_dir = None
-            for p in possible_paths:
-                if os.path.exists(p):
-                    camels_ind_dir = p
-                    break
-            if camels_ind_dir is None:
-                # Default to uppercase if directory doesn't exist yet
-                camels_ind_dir = os.path.join(uri, "CAMELS_IND")
-
-        # Read station names from the updated file (using gauge_id)
-        names_file = os.path.join(
-            camels_ind_dir,
-            "CAMELS_IND_All_Catchments",
-            "attributes_txt",
-            "camels_ind_name.txt",
-        )
-        try:
-            # Read with semicolon separator and use first column (gauge_id) as index
-            names = pd.read_csv(names_file, sep=";", index_col=0, dtype={0: str})
-            # Get gauge_id from index
-            id_str = names.index.to_list()
-            id_int = names.index.astype(int).to_list()
-            self.id_map = {str(k): v for k, v in zip(id_int, id_str)}
-            self._stations = id_str
-
-            # Initialize _static_features and _dynamic_features
-            try:
-                self._static_features = self._static_data().columns.to_list()
-            except Exception:
-                self._static_features = []
-
-            try:
-                if self._stations:
-                    self._dynamic_features = self._read_stn_dyn(
-                        self.stations()[0]
-                    ).columns.to_list()
-                else:
-                    self._dynamic_features = []
-            except Exception:
-                self._dynamic_features = []
-
-        except FileNotFoundError:
-            print(f"Warning: Could not find {names_file}, station list may be empty")
-            self._stations = []
-            self._static_features = []
-            self._dynamic_features = []
-        except Exception as e:
-            print(f"Error reading stations from {names_file}: {e}")
-            self._stations = []
-            self._static_features = []
-            self._dynamic_features = []
-
-    def _get_camels_ind_dir(self):
-        """Helper to determine the CAMELS_IND directory path."""
-        if hasattr(self, "_actual_data_path"):
-            data_path = self._actual_data_path
-            if os.path.basename(data_path).upper() == "CAMELS_IND":
-                return data_path
-            # Try both uppercase and lowercase
-            for dirname in ["CAMELS_IND", "camels_ind"]:
-                candidate = os.path.join(data_path, dirname)
-                if os.path.exists(candidate):
-                    return candidate
-            return os.path.join(data_path, "CAMELS_IND")
-        # Fallback to self.path if _actual_data_path not set
-        return self.path
-
-    @property
-    def static_path(self):
-        """Return the path to static attributes directory."""
-        camels_ind_dir = self._get_camels_ind_dir()
-        return os.path.join(
-            camels_ind_dir, "CAMELS_IND_All_Catchments", "attributes_txt"
-        )
-
-    @property
-    def q_path(self):
-        """Return the path to streamflow timeseries directory."""
-        camels_ind_dir = self._get_camels_ind_dir()
-        return os.path.join(
-            camels_ind_dir, "CAMELS_IND_All_Catchments", "streamflow_timeseries"
-        )
-
-    @property
-    def forcings_path(self):
-        """Return the path to forcings directory."""
-        camels_ind_dir = self._get_camels_ind_dir()
-        return os.path.join(
-            camels_ind_dir, "CAMELS_IND_All_Catchments", "catchment_mean_forcings"
-        )
-
-    def stn_forcing_path(self, stn: str):
-        """Custom forcing path without subdirectory structure."""
-        forcings_path = self.forcings_path
-        # Get the station ID with leading zeros from id_map
-        stn_id = self.id_map.get(stn, stn)
-        return os.path.join(forcings_path, f"{stn_id}.csv")
-
-    def stations(self):
-        """Return station IDs without leading zeros (to match original implementation)."""
-        # Convert to int and back to str to remove leading zeros
-        return [str(int(stn)) for stn in self._stations]
-
-    @property
-    def static_features(self):
-        """Return static features."""
-        return self._static_features
-
-    @property
-    def dynamic_features(self):
-        """Return dynamic features."""
-        return self._dynamic_features
-
-    def _maybe_to_netcdf(self, *args, **kwargs):
-        """Disable _maybe_to_netcdf to avoid multiprocessing pickle issues."""
-        pass
 
 
 class CamelsInd(HydroDataset):
@@ -179,7 +26,7 @@ class CamelsInd(HydroDataset):
         "tmin(C)":              "airtemp_c_min",
         "tavg(C)":              "airtemp_c_mean",
         "srad_lw(w/m2)":        "lwdownrad_wm2",
-        "srad_sw(w/m2)":        "solrad_wm2",
+        "srad_sw(w/m2)":        "swdownrad_wm2",
         "wind_u(m/s)":          "windspeedu_mps",
         "wind_v(m/s)":          "windspeedv_mps",
         "wind(m/s)":            "windspeed_mps",
@@ -209,15 +56,12 @@ class CamelsInd(HydroDataset):
 
     This class provides access to the CAMELS_IND dataset, which contains
     hydrological and meteorological data for various watersheds in India.
-    It uses a custom implementation to support the latest dataset version.
-
-    The class relies on AquaFetch for data reading but overrides certain
-    methods to support the new file structure in the latest Zenodo release.
+    Local reading is delegated to aqua-fetch's CAMELS_IND reader (release 2.2).
 
     Attributes:
         region: Geographic region identifier
         download: Whether to download data automatically
-        aqua_fetch: CustomCAMELS_IND instance for data access
+        aqua_fetch: aqua-fetch CAMELS_IND instance for data access
     """
 
     def __init__(
@@ -233,41 +77,20 @@ class CamelsInd(HydroDataset):
         super().__init__(uri)
         self.region = region
         self.download = download
-        if str(uri).startswith("s3://"):
-            return
-
-        try:
-            # Use custom class that supports the latest dataset version
-            self.aqua_fetch = CustomCAMELS_IND(uri)
-        except Exception as e:
-            print(e)
-            # If initialization fails, try to extract zip files
-            check_zip_extract = False
-            zip_files = [
-                "CAMELS_IND_All_Catchments.zip",
-                "CAMELS_IND_Catchments_Streamflow_Sufficient.zip",
-            ]
-            for filename in tqdm(zip_files, desc="Checking zip files"):
-                extracted_dir = self.data_source_dir.joinpath(
-                    "CAMELS_IND", filename[:-4]
-                )
-                if not extracted_dir.exists():
-                    check_zip_extract = True
-                    break
-            if check_zip_extract:
-                hydro_file.zip_extract(self.data_source_dir.joinpath("CAMELS_IND"))
-            # Retry initialization after extraction
-            self.aqua_fetch = CustomCAMELS_IND(uri)
+        if not str(uri).startswith("s3://"):
+            self.aqua_fetch = CAMELS_IND(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
+        if not self._is_cloud() and hasattr(self, "aqua_fetch"):
+            return np.array(sorted(self.aqua_fetch.stations(), key=int))
         uri = str(self.data_source_dir).rstrip("/")
         forcing_rel = f"{self._DATA_REL}/catchment_mean_forcings"
-        if self._is_cloud():
-            fs = self._make_s3fs()
-            names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{forcing_rel}".removeprefix("s3://"))]
-        else:
-            names = os.listdir(os.path.join(uri, *forcing_rel.split("/")))
-        ids = sorted(n.replace(".csv", "") for n in names if n.endswith(".csv"))
+        fs = self._make_s3fs()
+        names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{forcing_rel}".removeprefix("s3://"))]
+        ids = sorted(
+            (n[:-4].lstrip("0") or "0" for n in names if n.endswith(".csv")),
+            key=int,
+        )
         return np.array(ids)
 
     def cache_attributes_to_zarr(self) -> None:
@@ -287,11 +110,21 @@ class CamelsInd(HydroDataset):
             except Exception as e:
                 print(f"  WARN {fname}: {e}")
         static = pd.concat(dfs, axis=1)
+        # Attribute files keep the zero-padded gauge IDs (e.g. "03001"),
+        # while read_object_ids() returns aqua-fetch station IDs ("3001").
+        static.index = static.index.astype(str).str.lstrip("0")
         static = static.loc[~static.index.duplicated(keep="first")]
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"cwc_area": "area_km2", "cwc_lat": "lat"})
+        static = static.rename(
+            columns={
+                "cwc_area": "area_km2",
+                "cwc_lat": "lat",
+                "cwc_lon": "long",
+                "slope_mean": "slope_",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name)
@@ -340,7 +173,7 @@ class CamelsInd(HydroDataset):
         data: dict[str, np.ndarray] = {vn: np.full((n, nt), np.nan) for vn in all_vars}
         print(f"Reading {n} station forcings from OSS...")
         for i, stn in enumerate(tqdm(stations, desc="CAMELS_IND zarr")):
-            forcing_path = f"{base}/catchment_mean_forcings/{stn}.csv".removeprefix("s3://")
+            forcing_path = f"{base}/catchment_mean_forcings/{int(stn):05d}.csv".removeprefix("s3://")
             try:
                 with fs.open(forcing_path) as fh:
                     df = pd.read_csv(fh)
@@ -397,6 +230,7 @@ class CamelsInd(HydroDataset):
     # get the information of features from dataset file"00_CAMELS_IND_Data_Description.pdf"
     _subclass_static_definitions = {
         "p_mean": {"specific_name": "p_mean", "unit": "mm/day"},
+        "p_mean_anum": {"specific_name": "p_mean_anum", "unit": "mm/day"},
         "area": {"specific_name": "area_km2", "unit": "km^2"},
     }
 
@@ -423,7 +257,7 @@ class CamelsInd(HydroDataset):
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "imdaa",
-            "sources": {"imdaa": {"specific_name": "solrad_wm2", "unit": "W/m^2"}},
+            "sources": {"imdaa": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"}},
         },
         StandardVariable.LONGWAVE_SOLAR_RADIATION: {
             "default_source": "imdaa",
