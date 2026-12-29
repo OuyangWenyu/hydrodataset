@@ -3,6 +3,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aqua_fetch import Caravan_DK
 from hydrodataset import HydroDataset, StandardVariable
@@ -239,6 +240,26 @@ class CaravanDK(HydroDataset):
             print(f"Batch {bnum}/{n_batches}: done")
         self._write_zarr_units(root, "dynamic")
         print(f"Timeseries zarr written to: {out}")
+
+    def cache_timeseries_xrdataset(self):
+        """Build the local NC cache with the raw ``streamflow`` name.
+
+        aqua-fetch's Caravan_DK reader renames the published ``streamflow``
+        column to ``q_cms_obs`` even though the values are mm/day.  Keep the
+        local cache schema aligned with the cloud Zarr and the standard
+        mapping (``streamflow`` in mm/day).
+        """
+        super().cache_timeseries_xrdataset()
+        cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
+        if not cache_file.exists():
+            return
+        ds = xr.open_dataset(cache_file).load()
+        ds.close()
+        if "q_cms_obs" in ds:
+            ds = ds.rename({"q_cms_obs": "streamflow"})
+        if "streamflow" in ds:
+            ds["streamflow"].attrs["units"] = "mm/day"
+        ds.to_netcdf(cache_file)
 
     @property
     def _attributes_cache_filename(self):
