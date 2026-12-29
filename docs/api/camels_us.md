@@ -28,7 +28,17 @@ Timeseries variables available (varies by dataset):
 - Temperature (min, max, mean)
 - Potential evapotranspiration
 - Solar radiation
+- Daymet vapor pressure (`vapor_pressure`, hPa)
 - And more...
+
+### Refreshing Daymet vapor pressure
+
+Older CAMELS-US caches can contain Pa values under the name `vp_hpa`.
+Compare one day with the raw forcing file. For example, 800 Pa should
+read as 8 hPa. If the values match the raw Pa numbers, rebuild the
+time-series cache from the original text files, including any intermediate
+AquaFetch NetCDF or legacy `camels_daymet_forcing.npy` cache. For a shared
+Zarr store, the store owner should rerun `cache_timeseries_to_zarr()`.
 
 ## Usage
 

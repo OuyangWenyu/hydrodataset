@@ -109,8 +109,10 @@ class CAMELS_US(_AquaFetchCAMELS_US):
         # Rename columns according to standard names
         stn_df.rename(columns=self.dyn_map, inplace=True)
 
-        # Apply unit conversion factors
-        for col, fact in self.dyn_factors.items():
+        factors = self.dyn_factors.copy()
+        if self.data_source == "daymet":
+            factors["vp_hpa"] = 0.01  # vp(Pa) in the raw Daymet file
+        for col, fact in factors.items():
             if col in stn_df.columns:
                 stn_df[col] *= fact
 
@@ -606,6 +608,7 @@ class CamelsUs(HydroDataset):
                     fm_cols[raw_vn].get(s, pd.Series(np.nan, index=all_times)).reindex(all_times).values,
                     dims=["time"], coords={"time": all_times})
                  for s in stations], dim="basin")
+        ds_vars["vp_hpa"] = ds_vars["vp_hpa"] / 100
         # PET/ET keep their raw names so read_ts_xrdataset (which matches on the
         # specific_name "PET"/"ET" verbatim) finds them, matching the local NC.
         for name, records in (("PET", pet_records), ("ET", et_records)):
