@@ -19,6 +19,15 @@
 -   Legacy flat Zarr paths now include the bound `storage.s3.prefix` (or the
     prefix parsed from the instance URI), i.e.
     `s3://<bucket>/<prefix>/zarr/...`.
+-   Cloud release publication is now two-phase. `cache_*_to_zarr()` only
+    builds components and never writes `current.json`; publishers must call
+    `seal_release()` after all components are complete and
+    `promote_release(release_id, expected_revision=...)` to switch the current
+    pointer. Final release components are write-once. `force_unlock_release()`
+    now revokes only the specified release build lock; use
+    `force_unlock_staging()` for staging builds. The old pointer lock,
+    `publish.pending.json` recovery journal and automatic current-pointer
+    writes were removed.
 
 **New Features**:
 
@@ -37,7 +46,8 @@
 
 -   `CamelsUs` now supports immutable, versioned cloud Zarr releases under
     `s3://<bucket>/zarr/camels_us/releases/<release_id>/` with `manifest.json`,
-    `current.json` and `basins.json`. `open_dataset("camels_us",
+    `sealed.json`, `basins.json` and the dataset-level commit log.
+    `open_dataset("camels_us",
     source="cloud", release="...", read_only=True)` pins a release, reads
     station ids from the Zarr coordinate and never generates, deletes or
     overwrites data. The manifest records upstream/schema/hydrodataset/
@@ -71,32 +81,42 @@
     are written as `checksums.<kind>.json`, and `ds.verify_release()` verifies
     trees, sidecars, `basins.json` and manifest fields, raising
     `ReleaseIntegrityError` on mismatch.
--   Published release components are protected against overwrite; re-running
-    `cache_*_to_zarr()` on an existing component raises `ReleaseError`.
--   Cloud release publication uses a lease-based distributed lock at
-    `releases/<id>/publish.lock.json`, created with an atomic conditional PUT
-    (S3/MinIO `If-None-Match`, Aliyun OSS `x-oss-forbid-overwrite`).
-    `ds.publish_lock(...)`, `cache_*_to_zarr()` auto-locking and
-    `force_unlock_release()` are available for multi-step publication and
-    stale-lock recovery.
+-   Release publication separates **build**, **seal** and **promote**. A final
+    release id is reserved with a create-only object before the first write;
+    an interrupted final build permanently burns that id, and retries must use
+    a new id or a resumable staging build. `ds.staging_publication(id)`,
+    `ds.seal_release()`, `ds.promote_release(release_id,
+    expected_revision=...)`, `ds.current_revision`, `ds.reserve_release()` and
+    `ds.force_unlock_staging(id)` are available to every release-aware cloud
+    reader.
+-   The current pointer is an append-only commit log under
+    `zarr/<dataset>/commits/`. Each promotion creates the next numbered commit
+    with an atomic conditional PUT; `current.json` is only a cache of the
+    highest commit. `promote_release()` verifies the sealed release, is
+    idempotent when the target is already current (including a lost response)
+    and raises `ReleaseConflictError` when another publication advanced the
+    pointer. There is no dataset pointer lock, so an old process that lost its
+    build lock cannot overwrite a newer pointer.
+-   Build locks are generation leases under
+    `zarr/<dataset>/locks/releases/<release_id>/` and
+    `.../locks/staging/<staging_id>/`, created with an atomic conditional PUT
+    (S3/MinIO `If-None-Match`, Aliyun OSS `x-oss-forbid-overwrite`). Release
+    and administrator revocation are create-only `.released` / `.revoked`
+    markers bound to one generation; lock objects are never deleted across
+    generations, and revoking one lock cannot touch another release, staging
+    or pointer object.
 
 **Improvements**:
 
 -   Release component pointers are recorded only after the corresponding
-    writer finishes and its metadata callback runs. An interrupted writer that
-    left only `.zgroup` can no longer be promoted to `current.json`, and
-    `verify_release()` rejects incomplete releases.
--   Rewriting an already-recorded component clears its completion record
-    before the writer may overwrite its store, and a complete manifest whose
-    `current.json` write failed is finalized by rerunning publication without
-    rewriting the components. Recovery journals record the pre-publication
-    pointer and require full tree/integrity verification before promotion, so
-    a stale journal cannot roll back a newer current release and unverified or
-    checksum-less legacy manifests are not promoted. Pointer updates are
-    serialized with a dataset-scoped `current.lock.json` and re-checked before
-    writing; default AWS endpoints use the atomic S3 conditional-PUT branch,
-    `force_unlock_release()` clears both release and pointer locks, and
-    transient journal read failures leave the recovery journal intact.
+    writer finishes and its metadata callback runs. A direct final build is
+    write-once; staging builds invalidate only the rewritten component's
+    completion record. `seal_release()` requires complete components, full
+    tree/integrity verification and a successful manifest digest now, so
+    checksum-less legacy manifests and tampered trees cannot be sealed or
+    promoted. `verify_release()` additionally validates `sealed.json` when a
+    release has one; legacy releases without a seal marker remain verifiable
+    and readable.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.
     LamaH-CE station topology re-resolves its target after lazy publication

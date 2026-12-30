@@ -1,5 +1,4 @@
 import os
-from functools import wraps
 from pathlib import Path
 from typing import Optional
 
@@ -18,24 +17,6 @@ try:
 except ImportError:
     import os
 SEP = os.sep
-
-
-def _publish_locked(method):
-    """Serialize CAMELS-US Zarr publication under the distributed lock."""
-
-    @wraps(method)
-    def wrapper(self, *args, **kwargs):
-        if self.read_only:
-            raise PermissionError(
-                "read-only dataset instances cannot write Zarr"
-            )
-        if not (self._is_cloud() and self._use_release_versioning):
-            return method(self, *args, **kwargs)
-        release_id = self._resolve_release_id(write=True)
-        with self.publish_lock(release_id):
-            return method(self, *args, **kwargs)
-
-    return wrapper
 
 
 # Define custom CAMELS_US class at module level to avoid pickle issues
@@ -685,7 +666,6 @@ class CamelsUs(HydroDataset):
             "coordinate_units": "nanoseconds since 1970-01-01",
         }
 
-    @_publish_locked
     def cache_attributes_to_zarr(self) -> None:
         """Read raw CAMELS-US txt files from OSS and write attributes zarr to OSS."""
         if self.read_only:
@@ -765,7 +745,6 @@ class CamelsUs(HydroDataset):
         )
         print(f"Attributes zarr written to: {out}")
 
-    @_publish_locked
     def cache_timeseries_to_zarr(self) -> None:
         """Read raw CAMELS-US txt timeseries from OSS and write chunked zarr to OSS."""
         import zarr

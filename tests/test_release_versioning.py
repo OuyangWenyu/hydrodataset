@@ -14,6 +14,11 @@ import zarr
 from hydrodataset.camels_us import CamelsUs
 from hydrodataset.configs import release
 from hydrodataset.hydro_dataset import StandardVariable
+from tests.release_helpers import (
+    add_component,
+    build_release,
+    record_component,
+)
 
 
 class _FakeS3:
@@ -118,6 +123,31 @@ def test_release_paths_layout():
         paths["manifest"]
         == "s3://bucket/zarr/camels_us/releases/2026.12.0/manifest.json"
     )
+    assert paths["commits"] == "s3://bucket/zarr/camels_us/commits"
+    assert (
+        paths["reserved"]
+        == "s3://bucket/zarr/camels_us/releases/2026.12.0/reserved.json"
+    )
+    assert (
+        paths["sealed"]
+        == "s3://bucket/zarr/camels_us/releases/2026.12.0/sealed.json"
+    )
+    assert (
+        paths["failed"]
+        == "s3://bucket/zarr/camels_us/releases/2026.12.0/failed.json"
+    )
+    assert (
+        paths["locks"]
+        == "s3://bucket/zarr/camels_us/locks/releases/2026.12.0"
+    )
+    staging = release.release_paths(
+        "bucket", "", "camels_us", "2026.12.0", staging_id="build-1"
+    )
+    assert (
+        staging["attributes"]
+        == "s3://bucket/zarr/camels_us/staging/build-1/attributes.zarr"
+    )
+    assert staging["commits"] == paths["commits"]
 
 
 def test_release_id_validation_and_default(monkeypatch):
@@ -176,21 +206,39 @@ def test_published_release_is_immutable_and_new_release_can_publish(fake_s3):
     ds = CamelsUs("s3://bucket/")
     out, _ = ds._zarr_path_and_opts("camels_us_attributes.zarr", write=True)
     assert out.endswith(f"/releases/{ds._active_release_id}/attributes.zarr")
-
-    fake_s3.add(
-        f"bucket/zarr/camels_us/releases/{ds._active_release_id}/attributes.zarr/.zgroup",
-        b"{}",
+    reserved_key = (
+        "bucket/zarr/camels_us/releases/"
+        f"{ds._active_release_id}/reserved.json"
     )
-    fake_s3.add(
-        f"bucket/zarr/camels_us/releases/{ds._active_release_id}/timeseries.zarr/.zgroup",
-        b"{}",
-    )
-    ds._update_release_metadata("attributes", stations=["01013500"])
-    ds._update_release_metadata("timeseries", stations=["01013500"])
+    assert fake_s3.exists(reserved_key)
+    for kind in ("attributes", "timeseries"):
+        add_component(
+            fake_s3,
+            dataset_id="camels_us",
+            release_id=ds._active_release_id,
+            kind=kind,
+        )
+        record_component(
+            fake_s3,
+            dataset_id="camels_us",
+            release_id=ds._active_release_id,
+            kind=kind,
+            build_token=ds._build_token,
+        )
+    # Building components never moves the current pointer.
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
+    ds.seal_release()
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
+    promoted = ds.promote_release(expected_revision=0)
+    assert promoted["promoted"] is True
+    assert promoted["revision"] == 1
     current = json.loads(
         fake_s3.files["bucket/zarr/camels_us/current.json"].decode()
     )
-    assert current == {"release_id": ds._active_release_id}
+    assert current == {
+        "release_id": ds._active_release_id,
+        "revision": 1,
+    }
 
     with pytest.raises(release.ReleaseError):
         CamelsUs("s3://bucket/")._zarr_path_and_opts(
@@ -239,74 +287,105 @@ def test_explicit_release_reads_never_generate(fake_s3, monkeypatch):
 
 
 def test_immutable_release_metadata_cannot_be_updated(fake_s3):
-    fake_s3.add(
-        "bucket/zarr/camels_us/releases/2026.12.0/attributes.zarr/.zgroup",
-        b"{}",
-    )
-    release.update_release_metadata(
+    release.reserve_release(
         fake_s3,
         bucket="bucket",
         prefix="",
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        build_token="token",
+    )
+    add_component(
+        fake_s3,
         dataset_id="camels_us",
         release_id="2026.12.0",
         kind="attributes",
-        stations=["01013500"],
     )
-    fake_s3.add(
-        "bucket/zarr/camels_us/releases/2026.12.0/timeseries.zarr/.zgroup",
-        b"{}",
+    record_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="attributes",
+        build_token="token",
     )
-    release.update_release_metadata(
+    add_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="timeseries",
+    )
+    record_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="timeseries",
+        build_token="token",
+    )
+    with pytest.raises(release.ReleaseError, match="recorded|write-once"):
+        record_component(
+            fake_s3,
+            dataset_id="camels_us",
+            release_id="2026.12.0",
+            kind="timeseries",
+            build_token="token",
+        )
+    release.seal_release(
         fake_s3,
         bucket="bucket",
         prefix="",
         dataset_id="camels_us",
         release_id="2026.12.0",
-        kind="timeseries",
-        stations=["01013500"],
+        build_token="token",
     )
-    with pytest.raises(release.ReleaseError):
-        release.update_release_metadata(
+    with pytest.raises(release.ReleaseError, match="sealed"):
+        record_component(
             fake_s3,
-            bucket="bucket",
-            prefix="",
             dataset_id="camels_us",
             release_id="2026.12.0",
-            kind="timeseries",
-            stations=["01013500"],
+            kind="attributes",
+            build_token="token",
         )
 
 
 def test_release_rejects_mismatched_station_index(fake_s3):
-    fake_s3.add(
-        "bucket/zarr/camels_us/releases/2026.12.0/attributes.zarr/.zgroup",
-        b"{}",
-    )
-    release.update_release_metadata(
+    release.reserve_release(
         fake_s3,
         bucket="bucket",
         prefix="",
         dataset_id="camels_us",
         release_id="2026.12.0",
+        build_token="token",
+    )
+    add_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
         kind="attributes",
-        stations=["01013500"],
+    )
+    record_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="attributes",
+        build_token="token",
     )
     before = fake_s3.files[
         "bucket/zarr/camels_us/releases/2026.12.0/basins.json"
     ]
-    fake_s3.add(
-        "bucket/zarr/camels_us/releases/2026.12.0/timeseries.zarr/.zgroup",
-        b"{}",
+    add_component(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="timeseries",
     )
     with pytest.raises(release.ReleaseError, match="station"):
-        release.update_release_metadata(
+        record_component(
             fake_s3,
-            bucket="bucket",
-            prefix="",
             dataset_id="camels_us",
             release_id="2026.12.0",
             kind="timeseries",
             stations=["01013500", "01022500"],
+            build_token="token",
         )
     assert fake_s3.files[
         "bucket/zarr/camels_us/releases/2026.12.0/basins.json"
@@ -315,45 +394,33 @@ def test_release_rejects_mismatched_station_index(fake_s3):
 
 
 def test_complete_release_is_immutable_after_current_moves(fake_s3):
-    for release_id in ("rel-A", "rel-B"):
-        fake_s3.add(
-            f"bucket/zarr/camels_us/releases/{release_id}/attributes.zarr/.zgroup",
-            b"{}",
-        )
-        release.update_release_metadata(
-            fake_s3,
-            bucket="bucket",
-            prefix="",
-            dataset_id="camels_us",
-            release_id=release_id,
-            kind="attributes",
-            stations=["01013500"],
-        )
-        fake_s3.add(
-            f"bucket/zarr/camels_us/releases/{release_id}/timeseries.zarr/.zgroup",
-            b"{}",
-        )
-        release.update_release_metadata(
-            fake_s3,
-            bucket="bucket",
-            prefix="",
-            dataset_id="camels_us",
-            release_id=release_id,
-            kind="timeseries",
-            stations=["01013500"],
-        )
-    assert json.loads(
-        fake_s3.files["bucket/zarr/camels_us/current.json"].decode()
-    ) == {"release_id": "rel-B"}
+    build_release(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="rel-A",
+        build_token="token-A",
+        promote=True,
+        expected_revision=0,
+    )
+    build_release(
+        fake_s3,
+        dataset_id="camels_us",
+        release_id="rel-B",
+        build_token="token-B",
+        promote=True,
+        expected_revision=1,
+    )
+    assert release.read_current_state(fake_s3, "bucket", "", "camels_us") == (
+        "rel-B",
+        2,
+    )
     with pytest.raises(release.ReleaseError, match="immutable"):
-        release.update_release_metadata(
+        record_component(
             fake_s3,
-            bucket="bucket",
-            prefix="",
             dataset_id="camels_us",
             release_id="rel-A",
             kind="timeseries",
-            stations=["01013500"],
+            build_token="token-A",
         )
 
 
@@ -414,6 +481,14 @@ def test_read_only_cache_writers_fail_before_raw_access(fake_s3, monkeypatch):
 
 
 def test_manifest_and_current_pointer_content(fake_s3):
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        build_token="token",
+    )
     fake_s3.add(
         "bucket/zarr/camels_us/releases/2026.12.0/attributes.zarr/.zgroup",
         b"{}",
@@ -441,6 +516,7 @@ def test_manifest_and_current_pointer_content(fake_s3):
         upstream_version="v1.2",
         schema_version=2,
         variables=attr_vars,
+        build_token="token",
     )
     assert manifest["dataset"] == "camels_us"
     assert manifest["manifest_version"] == 2
@@ -474,7 +550,7 @@ def test_manifest_and_current_pointer_content(fake_s3):
         ].decode()
     )
     assert stored == manifest
-    # current.json is only written once both components exist.
+    # Building a manifest never writes current.json.
     assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
     assert json.loads(
         fake_s3.files[
@@ -518,6 +594,7 @@ def test_manifest_and_current_pointer_content(fake_s3):
         schema_version=2,
         variables=ts_vars,
         time_axis=time_axis,
+        build_token="token",
     )
     assert manifest2["attributes"] == "attributes.zarr"
     assert manifest2["timeseries"] == "timeseries.zarr"
@@ -536,9 +613,27 @@ def test_manifest_and_current_pointer_content(fake_s3):
     ts_checksum = manifest2["checksum"]["components"]["timeseries"]
     assert ts_checksum["algorithm"] == "sha256-tree-v1"
     assert ts_checksum["object_count"] == 1
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
+    release.seal_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        build_token="token",
+    )
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
+    release.promote_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        expected_revision=0,
+    )
     assert json.loads(
         fake_s3.files["bucket/zarr/camels_us/current.json"].decode()
-    ) == {"release_id": "2026.12.0"}
+    ) == {"release_id": "2026.12.0", "revision": 1}
 
 
 def test_read_only_missing_store_raises_without_writing(fake_s3, monkeypatch):

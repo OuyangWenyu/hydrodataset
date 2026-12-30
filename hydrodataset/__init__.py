@@ -41,6 +41,7 @@ from hydrodataset.exceptions import (
     VariableNotFoundError,
 )
 from hydrodataset.configs.release import (
+    ReleaseConflictError,
     ReleaseError,
     ReleaseIntegrityError,
     ReleaseLockError,

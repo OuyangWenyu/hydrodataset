@@ -9,6 +9,7 @@ Copyright (c) 2021-2022 Wenyu Ouyang. All rights reserved.
 """
 
 import os
+import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from functools import wraps
@@ -22,17 +23,22 @@ import numpy as np
 from hydrodataset.configs.release import (
     PublishLock,
     ReleaseError,
-    ReleaseIntegrityError,
     ReleaseLockError,
     ReleaseNotFoundError,
     ReleaseNotReadyError,
     ZARR_SCHEMA_VERSION,
     default_release_id,
-    finalize_release_if_pending,
     invalidate_release_component,
+    mark_release_failed,
+    promote_release as promote_release_pointer,
     read_current_release,
+    read_current_state,
+    read_json,
     read_manifest,
+    read_sealed_marker,
     release_paths,
+    reserve_release as reserve_release_id,
+    seal_release as seal_release_store,
     update_release_metadata,
     validate_release_id,
     verify_release_integrity,
@@ -72,14 +78,12 @@ def _parse_s3_binding(uri: str) -> tuple[str, str]:
 
 
 def _release_writer(method, kind: str):
-    """Serialize a release-aware cache writer and publish its metadata.
+    """Serialize a release-aware cache writer and record component metadata.
 
-    Dataset wrappers keep their existing ``cache_*_to_zarr`` implementations.
-    For cloud instances of release-aware classes this wrapper acquires the
-    distributed publish lock, runs the writer, and records the schema/station
-    metadata in ``manifest.json``.  Writers that update the release metadata
-    themselves (CAMELS-US) are left untouched: the marker set by
-    ``_update_release_metadata`` makes the automatic update a no-op.
+    The writer builds only: it never writes ``current.json``.  A final build
+    reserves its release id before the first write and is write-once; a
+    staging build is resumable.  Use ``seal_release()`` after all components
+    are complete and ``promote_release()`` to switch the current pointer.
     """
 
     @wraps(method)
@@ -91,53 +95,19 @@ def _release_writer(method, kind: str):
                 "read-only dataset instances cannot write Zarr"
             )
         release_id = self._resolve_release_id(write=True)
-        with self.publish_lock(release_id):
-            bucket, prefix, _ = self._zarr_storage_config()
-            fs = self._make_s3fs()
-            manifest = read_manifest(
-                fs,
-                bucket,
-                prefix,
-                self._release_dataset_id(),
-                release_id,
+        staging_id = getattr(self, "_staging_id", None)
+        failed_ids = getattr(self, "_failed_release_ids", set())
+        if staging_id is None and release_id in failed_ids:
+            raise ReleaseError(
+                f"release {release_id} was burned by a failed build; "
+                "publish a new release id"
             )
-            if isinstance(manifest, dict) and (
-                manifest.get("attributes") and manifest.get("timeseries")
-            ):
-                if manifest.get(kind) and finalize_release_if_pending(
-                    fs,
-                    bucket=bucket,
-                    prefix=prefix,
-                    dataset_id=self._release_dataset_id(),
-                    release_id=release_id,
-                    manifest=manifest,
-                ):
-                    self._recovered_release_id = release_id
-                    print(
-                        f"Release {release_id} was already complete; "
-                        "repaired current.json without rewriting components."
-                    )
-                    return None
-                if (
-                    manifest.get(kind)
-                    and self._recovered_release_id == release_id
-                ):
-                    # A multi-step retry may call writers in sequence after we
-                    # recovered a pending current pointer; the remaining
-                    # already-published components are idempotent no-ops.
-                    return None
-                raise ReleaseError(
-                    f"release {release_id} is immutable and already "
-                    "published; publish a new release id instead"
+        with self.publish_lock(release_id, staging_id=staging_id) as lock:
+            if not lock.is_held():
+                raise ReleaseLockError(
+                    f"Publish lock for {lock.subject} is no longer held; "
+                    "refusing to write"
                 )
-            invalidate_release_component(
-                fs,
-                bucket=bucket,
-                prefix=prefix,
-                dataset_id=self._release_dataset_id(),
-                release_id=release_id,
-                kind=kind,
-            )
             self._publishing_release = True
             try:
                 self._last_release_metadata_kind = None
@@ -145,6 +115,54 @@ def _release_writer(method, kind: str):
                 if self._last_release_metadata_kind != kind:
                     self._update_release_metadata_from_store(kind)
                 return result
+            except Exception as exc:
+                if staging_id is None:
+                    # A final build id is single-use.  Once a write attempt
+                    # fails, burn it so neither this process nor a later one
+                    # can seal or promote a partial release.
+                    try:
+                        bucket, prefix, _ = self._zarr_storage_config()
+                        fs = self._make_s3fs()
+                        paths = release_paths(
+                            bucket,
+                            prefix,
+                            self._release_dataset_id(),
+                            release_id,
+                        )
+                        # Only burn an id whose reservation was actually
+                        # written by this build.  A competing writer that
+                        # loses the reservation race must not burn it.
+                        sealed_exists = fs.exists(
+                            paths["sealed"].removeprefix("s3://")
+                        )
+                        owned = (
+                            not sealed_exists
+                            and release_id
+                            in getattr(self, "_reserved_release_ids", set())
+                        )
+                        if not owned:
+                            reserved = read_json(fs, paths["reserved"])
+                            owned = (
+                                not sealed_exists
+                                and isinstance(reserved, dict)
+                                and reserved.get("build_token")
+                                == getattr(self, "_build_token", None)
+                            )
+                        if owned:
+                            if hasattr(self, "_failed_release_ids"):
+                                self._failed_release_ids.add(release_id)
+                            mark_release_failed(
+                                fs,
+                                bucket=bucket,
+                                prefix=prefix,
+                                dataset_id=self._release_dataset_id(),
+                                release_id=release_id,
+                                reason=f"{kind} writer failed: "
+                                f"{type(exc).__name__}: {exc}",
+                            )
+                    except Exception:
+                        pass
+                raise
             finally:
                 self._publishing_release = False
 
@@ -475,7 +493,13 @@ class HydroDataset(ABC):
         self._held_publish_lock = None
         self._last_release_metadata_kind = None
         self._publishing_release = False
-        self._recovered_release_id = None
+        # One build token identifies reservations made by this instance.  A
+        # final release id is single-use; see release.reserve_release().
+        self._build_token = uuid.uuid4().hex
+        self._staging_id = None
+        self._reserved_release_ids = set()
+        self._failed_release_ids = set()
+        self._failed_seal_ids = set()
 
         # Merge static variable definitions
         self._static_variable_definitions = self._base_static_definitions.copy()
@@ -983,8 +1007,10 @@ class HydroDataset(ABC):
         """Resolve the release id for a cloud Zarr target.
 
         Explicit ``release`` wins.  For reads, ``current.json`` is used when
-        present; for writes, a new publisher may omit ``release`` only when no
-        current release exists (the default release id is then used).
+        no commit log exists (legacy repositories), otherwise the highest
+        commit is authoritative.  For writes, a new publisher may omit
+        ``release`` only when no current release exists (the default release id
+        is then used).
         """
         if self.release is not None:
             return validate_release_id(self.release)
@@ -1071,55 +1097,84 @@ class HydroDataset(ABC):
         release_id = self._resolve_release_id(write=write)
         if release_id is None:
             return legacy, opts, None, kind, False
+        staging_id = getattr(self, "_staging_id", None) if write else None
         paths = release_paths(
-            bucket, prefix, self._release_dataset_id(), release_id
+            bucket,
+            prefix,
+            self._release_dataset_id(),
+            release_id,
+            staging_id=staging_id,
         )
         if write:
-            # Completed releases are immutable.  An incomplete, unpublished
-            # release may be resumed after a failed/interrupted writer run;
-            # entering a write invalidates the component's old completion
-            # record before the writer can overwrite its store.
-            if self._release_is_complete(release_id):
-                raise ReleaseError(
-                    f"release {release_id} is immutable: {kind}.zarr already "
-                    f"exists at {paths[kind]}; publish a new release id instead"
+            fs = self._make_s3fs()
+            if staging_id is not None:
+                # Staging builds are resumable.  Clear this component's old
+                # completion record before its store is overwritten so a
+                # failed rewrite cannot leave a stale record behind.
+                invalidate_release_component(
+                    fs,
+                    bucket=bucket,
+                    prefix=prefix,
+                    dataset_id=self._release_dataset_id(),
+                    release_id=release_id,
+                    kind=kind,
+                    staging_id=staging_id,
                 )
-            invalidate_release_component(
-                self._make_s3fs(),
-                bucket=bucket,
-                prefix=prefix,
-                dataset_id=self._release_dataset_id(),
-                release_id=release_id,
-                kind=kind,
+                return paths[kind], opts, release_id, kind, True
+            if fs.exists(paths["sealed"].removeprefix("s3://")):
+                raise ReleaseError(
+                    f"release {release_id} is sealed and immutable; publish a "
+                    "new release id instead"
+                )
+            if fs.exists(paths["failed"].removeprefix("s3://")):
+                raise ReleaseError(
+                    f"release {release_id} was burned by an interrupted "
+                    "build; publish a new release id"
+                )
+            build_token = getattr(self, "_build_token", None)
+            if not build_token:
+                build_token = uuid.uuid4().hex
+                self._build_token = build_token
+            reserved = read_json(fs, paths["reserved"])
+            if reserved is None:
+                if fs.exists(paths["release_root"].removeprefix("s3://")):
+                    raise ReleaseError(
+                        f"release {release_id} already exists and was not "
+                        "reserved by this build; publish a new release id"
+                    )
+                reserve_release_id(
+                    fs,
+                    bucket=bucket,
+                    prefix=prefix,
+                    dataset_id=self._release_dataset_id(),
+                    release_id=release_id,
+                    build_token=build_token,
+                )
+                self._reserved_release_ids.add(release_id)
+            elif (
+                not isinstance(reserved, dict)
+                or reserved.get("build_token") != build_token
+            ):
+                raise ReleaseError(
+                    f"release {release_id} is reserved by another or an "
+                    "interrupted build; publish a new release id or use a "
+                    "staging build"
+                )
+            else:
+                self._reserved_release_ids.add(release_id)
+            manifest = read_manifest(
+                fs,
+                bucket,
+                prefix,
+                self._release_dataset_id(),
+                release_id,
             )
+            if isinstance(manifest, dict) and manifest.get(kind):
+                raise ReleaseError(
+                    f"release {release_id} component {kind!r} is already "
+                    "recorded; final release components are write-once"
+                )
         return paths[kind], opts, release_id, kind, True
-
-    def _release_is_complete(self, release_id: str) -> bool:
-        """Whether a release already has both components published."""
-        bucket, prefix, _ = self._zarr_storage_config()
-        fs = self._make_s3fs()
-        paths = release_paths(
-            bucket, prefix, self._release_dataset_id(), release_id
-        )
-        has_attributes = fs.exists(
-            paths["attributes"].removeprefix("s3://")
-        )
-        has_timeseries = fs.exists(
-            paths["timeseries"].removeprefix("s3://")
-        )
-        manifest = read_manifest(
-            fs, bucket, prefix, self._release_dataset_id(), release_id
-        )
-        if isinstance(manifest, dict) and (
-            manifest.get("attributes") and manifest.get("timeseries")
-        ):
-            return True
-        current = read_current_release(
-            fs, bucket, prefix, self._release_dataset_id()
-        )
-        return bool(
-            current == release_id and has_attributes and has_timeseries
-        )
 
     def _zarr_path_and_opts(self, zarr_name: str, *, write: bool = False):
         """Return (s3_uri, storage_options) for a zarr store on OSS.
@@ -1141,7 +1196,7 @@ class HydroDataset(ABC):
         variables=None,
         time_axis=None,
     ):
-        """Write manifest.json/current.json after a release-aware Zarr write."""
+        """Write manifest.json after a release-aware Zarr write."""
         if not (self._is_cloud() and self._use_release_versioning):
             return None
         release_id = self._resolve_release_id(write=True)
@@ -1160,6 +1215,8 @@ class HydroDataset(ABC):
             ),
             variables=variables,
             time_axis=time_axis,
+            staging_id=getattr(self, "_staging_id", None),
+            build_token=getattr(self, "_build_token", None),
         )
         self._last_release_metadata_kind = kind
         return manifest
@@ -1364,8 +1421,9 @@ class HydroDataset(ABC):
         ttl_seconds: int = 3600,
         timeout: float = 0.0,
         force: bool = False,
+        staging_id=None,
     ):
-        """Hold the distributed publish lock for a CAMELS-US release.
+        """Hold the build lock for one release or staging build.
 
         Use this around a multi-step publication to keep the whole sequence
         under one lock::
@@ -1373,9 +1431,12 @@ class HydroDataset(ABC):
             with ds.publish_lock("2026.12.2"):
                 ds.cache_attributes_to_zarr()
                 ds.cache_timeseries_to_zarr()
+                ds.seal_release()
 
         ``cache_*_to_zarr`` acquires the same lock automatically when called
-        directly, so nesting is safe.
+        directly, so nesting is safe.  Pass ``staging_id`` (or set
+        ``ds._staging_id`` through ``ds.staging_publication()``) to build in a
+        resumable staging directory.
         """
         if not (self._is_cloud() and self._use_release_versioning):
             raise ReleaseError(
@@ -1385,6 +1446,10 @@ class HydroDataset(ABC):
             raise PermissionError(
                 "read-only dataset instances cannot acquire a publish lock"
             )
+        if staging_id is None:
+            staging_id = getattr(self, "_staging_id", None)
+        else:
+            staging_id = validate_release_id(staging_id)
         if release_id is None:
             release_id = self._resolve_release_id(write=True)
         else:
@@ -1402,17 +1467,25 @@ class HydroDataset(ABC):
                     f"publish_lock release {release_id!r} does not match "
                     f"the active release {self._active_release_id!r}"
                 )
-            if self.release is None:
+            if self.release is None and not self._active_release_id:
                 self._active_release_id = release_id
 
         held = getattr(self, "_held_publish_lock", None)
         if held is not None:
-            if held.release_id == release_id:
+            if (
+                held.release_id == release_id
+                and held.staging_id == staging_id
+            ):
+                if not held.is_held():
+                    raise ReleaseLockError(
+                        f"Publish lock for {held.subject} is no longer held; "
+                        "refusing to reuse it"
+                    )
                 yield held
                 return
             raise ReleaseLockError(
                 f"This reader already holds the publish lock for "
-                f"{held.release_id!r}"
+                f"{held.subject}"
             )
 
         bucket, prefix, _ = self._zarr_storage_config()
@@ -1422,6 +1495,7 @@ class HydroDataset(ABC):
             prefix=prefix,
             dataset_id=self._release_dataset_id(),
             release_id=release_id,
+            staging_id=staging_id,
             ttl_seconds=ttl_seconds,
         )
         lock.acquire(timeout=timeout, force=force)
@@ -1435,35 +1509,212 @@ class HydroDataset(ABC):
                 self._held_publish_lock = None
 
     def force_unlock_release(self, release_id=None) -> None:
-        """Delete stale release and dataset-pointer locks after confirming no publisher runs."""
+        """Revoke the build lock of one release after confirming no publisher runs.
+
+        Only the specified release's generation is revoked.  Staging locks and
+        any newer generation are separate lock objects and remain untouched.
+        The current pointer has no lock because it is updated by commit CAS.
+        """
         if not (self._is_cloud() and self._use_release_versioning):
             raise ReleaseError(
                 "force_unlock_release is only supported for release-aware "
                 "cloud readers"
             )
-        release_id = release_id or self.release or self.release_id
-        if release_id:
-            release_id = validate_release_id(release_id)
+        release_id = (
+            release_id
+            or self.release
+            or self._active_release_id
+            or self.release_id
+        )
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
         bucket, prefix, _ = self._zarr_storage_config()
-        fs = self._make_s3fs()
-        if release_id:
-            PublishLock(
-                fs,
-                bucket=bucket,
-                prefix=prefix,
-                dataset_id=self._release_dataset_id(),
-                release_id=release_id,
-            ).force_unlock()
-        # Also clear the dataset-scoped pointer lock; a stale pointer lock
-        # blocks every publication for this dataset.
         PublishLock(
-            fs,
+            self._make_s3fs(),
             bucket=bucket,
             prefix=prefix,
             dataset_id=self._release_dataset_id(),
-            release_id=release_id or "dataset",
-            scope="dataset",
+            release_id=release_id,
         ).force_unlock()
+
+    def force_unlock_staging(self, staging_id: str) -> None:
+        """Revoke the build lock of one staging directory only."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "force_unlock_staging is only supported for release-aware "
+                "cloud readers"
+            )
+        staging_id = validate_release_id(staging_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        PublishLock(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            staging_id=staging_id,
+        ).force_unlock()
+
+    @contextmanager
+    def staging_publication(self, staging_id: str):
+        """Route release-aware cache writers to a resumable staging build.
+
+        The final release id is not reserved until ``seal_release()`` copies a
+        verified staging tree into a fresh final directory.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "staging_publication is only supported for release-aware "
+                "cloud readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot start a staging build"
+            )
+        staging_id = validate_release_id(staging_id)
+        previous = getattr(self, "_staging_id", None)
+        self._staging_id = staging_id
+        try:
+            yield staging_id
+        finally:
+            self._staging_id = previous
+
+    def reserve_release(self, release_id=None) -> Dict[str, Any]:
+        """Atomically reserve a final release id before its first write.
+
+        Cache writers reserve automatically; call this explicitly only when a
+        build must fail fast on an already-used id before touching raw data.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "reserve_release is only supported for release-aware cloud "
+                "readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot reserve a release"
+            )
+        if release_id is None:
+            release_id = self.release or self._active_release_id
+        if release_id is None:
+            raise ReleaseError("release_id is required to reserve a release")
+        release_id = validate_release_id(release_id)
+        if not getattr(self, "_build_token", None):
+            self._build_token = uuid.uuid4().hex
+        bucket, prefix, _ = self._zarr_storage_config()
+        payload = reserve_release_id(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+            build_token=self._build_token,
+        )
+        self._reserved_release_ids.add(release_id)
+        return payload
+
+    def seal_release(self, release_id=None, *, staging_id=None) -> Dict[str, Any]:
+        """Verify a complete build and write its completion marker last.
+
+        For a final build the current instance must own the release
+        reservation; a new process cannot seal an interrupted final build.
+        For a staging build the verified tree is copied into a newly reserved
+        final release id, verified again, and only then sealed.  Sealing never
+        changes ``current.json``; use ``promote_release()`` for that.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "seal_release is only supported for release-aware cloud readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot seal a release"
+            )
+        if release_id is None:
+            release_id = self.release or self._active_release_id
+        if release_id is None:
+            raise ReleaseError("release_id is required for seal_release")
+        release_id = validate_release_id(release_id)
+        if staging_id is None:
+            staging_id = getattr(self, "_staging_id", None)
+        if staging_id is not None:
+            staging_id = validate_release_id(staging_id)
+        if (
+            staging_id is None
+            and release_id in getattr(self, "_failed_seal_ids", set())
+        ):
+            raise ReleaseError(
+                f"release {release_id} already failed to seal; publish a new "
+                "release id"
+            )
+        if not getattr(self, "_build_token", None):
+            self._build_token = uuid.uuid4().hex
+        with self.publish_lock(release_id, staging_id=staging_id) as lock:
+            if not lock.is_held():
+                raise ReleaseLockError(
+                    f"Publish lock for {lock.subject} is no longer held; "
+                    "refusing to seal"
+                )
+            bucket, prefix, _ = self._zarr_storage_config()
+            try:
+                result = seal_release_store(
+                    self._make_s3fs(),
+                    bucket=bucket,
+                    prefix=prefix,
+                    dataset_id=self._release_dataset_id(),
+                    release_id=release_id,
+                    build_token=self._build_token,
+                    staging_id=staging_id,
+                )
+            except Exception:
+                if staging_id is None:
+                    self._failed_seal_ids.add(release_id)
+                raise
+            return result
+
+    def promote_release(
+        self, release_id=None, *, expected_revision: int
+    ) -> Dict[str, Any]:
+        """Atomically make a sealed release the dataset's current release.
+
+        ``current.json`` is written only here, after a create-only commit
+        object has been appended to the dataset commit log.  The caller must
+        pass the revision it observed (normally
+        ``expected_revision=ds.current_revision``) so that another
+        publication advancing the pointer first yields
+        ``ReleaseConflictError``.  Repeating a promote whose commit already
+        succeeded is an idempotent success.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "promote_release is only supported for release-aware cloud "
+                "readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot promote a release"
+            )
+        if getattr(self, "_attributes_uri", None) is not None:
+            raise ReleaseError(
+                "promote_release is not available for explicitly bound "
+                "component stores"
+            )
+        if release_id is None:
+            release_id = self.release or self._active_release_id
+        if release_id is None:
+            release_id = self._resolve_release_id(write=False)
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        return promote_release_pointer(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+            expected_revision=expected_revision,
+        )
 
     def verify_release(self, release_id=None) -> Dict[str, Any]:
         """Verify the selected release's Zarr tree checksums and sidecars."""
@@ -1481,13 +1732,25 @@ class HydroDataset(ABC):
             raise ReleaseError("No release selected")
         release_id = validate_release_id(release_id)
         bucket, prefix, _ = self._zarr_storage_config()
-        return verify_release_integrity(
-            self._make_s3fs(),
+        fs = self._make_s3fs()
+        report = verify_release_integrity(
+            fs,
             bucket=bucket,
             prefix=prefix,
             dataset_id=self._release_dataset_id(),
             release_id=release_id,
         )
+        sealed = read_sealed_marker(
+            fs,
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+        )
+        report["sealed"] = sealed is not None
+        if sealed is not None:
+            report["seal"] = sealed
+        return report
 
     @property
     def release_id(self):
@@ -1500,6 +1763,19 @@ class HydroDataset(ABC):
             return self._resolve_release_id(write=False)
         except ReleaseError:
             return self.release
+
+    @property
+    def current_revision(self):
+        """Authoritative current pointer revision, or ``None`` if unavailable."""
+        if getattr(self, "_attributes_uri", None) is not None:
+            return None
+        if not (self._is_cloud() and self._use_release_versioning):
+            return None
+        bucket, prefix, _ = self._zarr_storage_config()
+        _release_id, revision = read_current_state(
+            self._make_s3fs(), bucket, prefix, self._release_dataset_id()
+        )
+        return revision
 
     @property
     def manifest(self):

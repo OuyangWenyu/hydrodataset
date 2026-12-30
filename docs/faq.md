@@ -120,7 +120,8 @@ feature names, units, values, or time ranges. Delete the relevant local
 `*_attributes.nc` and `*_timeseries.nc` caches after upgrading, or use the
 versioned filenames introduced for updated datasets. Cloud Zarr caches must be
 republished under a new release id from the new raw data; do not overwrite a
-completed release, and run `verify_release()` after publishing.
+sealed release. Seal and promote the new release, then run `verify_release()`
+after publishing.
 
 ## Cloud Access
 
@@ -148,22 +149,28 @@ stores on the bucket:
 ```
 s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── current.json
-└── releases/<release_id>/
-    ├── attributes.zarr
-    ├── timeseries.zarr
-    ├── stations.zarr        # optional, LamaH-CE
-    ├── manifest.json
-    └── basins.json
+├── commits/<revision>.json          # authoritative pointer revisions
+├── staging/<staging_id>/            # resumable build area
+├── releases/<release_id>/
+│   ├── reserved.json                # create-only id reservation
+│   ├── sealed.json                  # completion marker, written last
+│   ├── attributes.zarr
+│   ├── timeseries.zarr
+│   ├── stations.zarr                # optional, LamaH-CE
+│   ├── manifest.json
+│   └── basins.json
+└── locks/                           # release and staging build locks
 ```
 
 The release layout records provenance and full object-tree checksums in
-`manifest.json` and is selected with `release=...` or `current.json`. Legacy
-flat stores (`zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`) remain
-a code-level fallback only when a dataset has no `current.json` yet. In the
-published `hydrodataset` bucket, legacy flat stores were removed and 27 release
-roots are available (`camels_us` at `2026.12.3`, the other 26 at `2026.12.0`);
-CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly
-`camels_nz_h` is published).
+`manifest.json` and is selected with `release=...` or the highest commit under
+`commits/`. `current.json` is only a cache of that commit. Legacy flat stores
+(`zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`) remain a code-level
+fallback only when a dataset has no `current.json` yet. In the published
+`hydrodataset` bucket, legacy flat stores were removed and 27 release roots are
+available (`camels_us` at `2026.12.3`, the other 26 at `2026.12.0`); CAMELS-NZ
+daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is
+published).
 
 ### Can I use cloud reads with a read-only OSS account?
 
@@ -213,14 +220,20 @@ release to get verifiable checksums.
 
 ### Can two publishers write the same release at once?
 
-No. Publication acquires `releases/<release_id>/publish.lock.json` with an
+No. A build acquires a generation lease under
+`locks/releases/<release_id>/` (or `locks/staging/<staging_id>/`) with an
 atomic conditional PUT (S3/MinIO or Aliyun OSS). `cache_*_to_zarr()` acquire it
-automatically; wrap both calls in `with ds.publish_lock():` to hold one lock
-across the whole publication. A crashed publisher leaves a lease that must be
-cleared explicitly with `ds.force_unlock_release(release_id)` after confirming
-no publisher is still running. All `current.json` updates additionally use the
-dataset-scoped `zarr/<dataset>/current.lock.json`; `force_unlock_release()`
-clears that pointer lock as well as the release lock.
+automatically; wrap the build, `seal_release()` and promote sequence in
+`with ds.publish_lock():` to hold one lock across the whole build. A crashed
+publisher leaves a lease that must be revoked explicitly with
+`ds.force_unlock_release(release_id)` (or `force_unlock_staging(staging_id)`)
+after confirming no publisher is still running. Revocation is bound to the
+inspected generation and never touches another release/staging lock.
+
+`current.json` has no lock: `promote_release()` is its only writer and appends
+an immutable commit with create-only CAS. A stale process can only attempt the
+next revision; because that object already exists, it receives
+`ReleaseConflictError` instead of overwriting the newer current release.
 
 ### The first cloud read is slow. Is this normal?
 

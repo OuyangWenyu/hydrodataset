@@ -96,21 +96,29 @@ assert report["verified"]
 published components and checks their sidecars, `basins.json`, and the
 manifest; a mismatch raises `ReleaseIntegrityError`.
 
-Publishers can hold one lock across both cache writers:
+Publishers can hold one lock across both cache writers and the seal step:
 
 ```python
 publisher = open_dataset(
     "camels_us", source="cloud", release="2026.12.4"
 )
+expected = publisher.current_revision
 with publisher.publish_lock(ttl_seconds=3600, timeout=0):
     publisher.cache_attributes_to_zarr()
     publisher.cache_timeseries_to_zarr()
+    publisher.seal_release()
+publisher.promote_release("2026.12.4", expected_revision=expected)
 ```
 
-The release lock is stored at `releases/<release_id>/publish.lock.json` and
-uses atomic conditional object creation. `current.json` updates additionally
-take a dataset-scoped `current.lock.json`; `force_unlock_release()` clears
-both the release lock and the pointer lock for manual stale-lock recovery.
+The build lock is stored under `locks/releases/<release_id>/` as a
+generation lease created by atomic conditional object creation.
+`force_unlock_release(release_id)` revokes only that release's inspected
+generation; staging builds use `force_unlock_staging(staging_id)`.
+`seal_release()` verifies the complete release and writes the completion
+marker; `promote_release()` is the only writer of `current.json` and appends an
+immutable commit with create-only CAS. It returns an idempotent success when
+the target is already current and raises `ReleaseConflictError` when another
+publication advanced the pointer.
 
 The release layout and manifest/current-pointer scheme are described in
 [Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-cloud-reads).

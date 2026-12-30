@@ -51,10 +51,16 @@ Cloud Zarr subclasses set `_use_release_versioning = True` and forward
 `cache_attributes_to_zarr`, `cache_timeseries_to_zarr`,
 `cache_stations_to_zarr` and `read_object_ids` so that:
 
-- writers acquire the distributed publish lock and update `manifest.json`,
-  `basins.json`, checksums and `current.json`;
+- writers acquire the generation-based build lock, reserve the final release
+  id when needed and record `manifest.json`, `basins.json` and checksums;
+- `seal_release()` verifies the complete build and writes `sealed.json` last;
+  `promote_release(release_id, expected_revision=...)` is the only writer of
+  `current.json` and appends an immutable commit with create-only CAS;
+- `current_revision` reports the authoritative pointer revision, while
+  `staging_publication(id)` builds in a resumable staging tree;
 - station listings prefer the selected release's Zarr coordinate;
-- completed releases are immutable, while incomplete releases can be resumed.
+- sealed releases are immutable; staging builds are resumable, while an
+  interrupted final release id is burned and must be replaced.
 
 Useful optional class attributes are `_dataset_id` (defaults to the module
 name), `_upstream_version`, `_release_uri_suffix` when the raw dataset URI is

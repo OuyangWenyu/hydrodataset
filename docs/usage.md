@@ -66,8 +66,8 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
-- Releases are selected through `current.json` or an explicit `release=...`. In the published bucket all 27 release roots are populated (`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is published). The code retains a legacy flat fallback for repositories whose datasets have no `current.json`.
+- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a commit log under `commits/` and a cached `current.json` pointer. Releases are built, sealed (`sealed.json`) and promoted in separate steps. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
+- Releases are selected through the highest commit under `commits/` (cached in `current.json`) or an explicit `release=...`. In the published bucket all 27 release roots are populated (`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is published). The code retains a legacy flat fallback for repositories whose datasets have no `current.json`.
 - For an unpublished dataset, normal non-pinned cloud reads can still generate a missing legacy store; once `current.json` exists, a missing release component raises `ReleaseNotReadyError`. A `read_only=True` instance never generates, deletes or overwrites anything.
 
 ```python
@@ -98,22 +98,41 @@ in `manifest.json`:
 
 ```text
 s3://<bucket>/[prefix/]zarr/<dataset>/
-├── current.json
-└── releases/
-    └── <release_id>/
-        ├── manifest.json
-        ├── basins.json
-        ├── attributes.zarr
-        ├── timeseries.zarr
-        └── stations.zarr          # optional (LamaH-CE)
+├── current.json                   # advisory cache: {"release_id", "revision"}
+├── commits/
+│   └── 00000000000000000001.json  # authoritative, append-only pointer revisions
+├── staging/
+│   └── <staging_id>/               # resumable build area
+│       ├── manifest.json
+│       ├── basins.json
+│       ├── attributes.zarr
+│       ├── timeseries.zarr
+│       └── stations.zarr           # optional (LamaH-CE)
+├── releases/
+│   └── <release_id>/
+│       ├── reserved.json           # create-only id reservation
+│       ├── sealed.json             # completion marker, written last
+│       ├── manifest.json
+│       ├── basins.json
+│       ├── attributes.zarr
+│       ├── timeseries.zarr
+│       └── stations.zarr           # optional (LamaH-CE)
+└── locks/
+    ├── releases/<release_id>/...
+    └── staging/<staging_id>/...
 ```
 
 The published bucket currently has 27 release roots: `camels_us` at
 `2026.12.3`, and the other 26 published roots at `2026.12.0`. CAMELS-NZ daily
 (`camels_nz_d`) has no cloud cache yet; only hourly `camels_nz_h` is published.
 
-`current.json` stores only `{"release_id": "..."}` and is used when no explicit
-`release` is passed. Production and reproducible runs should pin the release:
+`current.json` is a cache of the highest-numbered commit object under
+`commits/`. Newly promoted pointers store
+`{"release_id": "...", "revision": N}`; the commit log is authoritative, so a
+stale cache or an old writer cannot move the pointer backwards. Repositories
+created before the commit log existed only have `current.json` (without a
+`revision` field); they remain readable and are treated as revision `0`.
+Production and reproducible runs should pin the release:
 
 ```python
 from hydrodataset import open_dataset
@@ -199,8 +218,11 @@ Read APIs distinguish the following failure modes:
 | Station is absent from attributes/timeseries | `StationNotFoundError` |
 | Variable or source is unknown/absent | `VariableNotFoundError` |
 | Local ACL or S3 access denied | `DatasetPermissionError` |
-| No current release pointer in strict/read-only mode | `ReleaseNotFoundError` (subclass of `DatasetNotReadyError`) |
+| No current release commit/pointer in strict/read-only mode | `ReleaseNotFoundError` (subclass of `DatasetNotReadyError`) |
 | Selected release exists but a component is missing/not ready | `ReleaseNotReadyError` (subclass of `DatasetNotReadyError`) |
+| Release manifest/tree/seal checksum mismatch | `ReleaseIntegrityError` |
+| A concurrent publication advanced the pointer revision | `ReleaseConflictError` |
+| A build lock is held, stale or lost | `ReleaseLockError` |
 | Other missing/not-ready caches | `DatasetNotReadyError` |
 
 `StationNotFoundError` and `VariableNotFoundError` also derive from
@@ -209,33 +231,74 @@ derive from `HydroDatasetError`. Missing stations are an error by default
 instead of being silently skipped.
 
 To publish a new release explicitly, use a writable instance with an explicit
-`release` value. Every release-aware `cache_*_to_zarr()` call acquires the
-publish lock and records component metadata automatically:
+`release` value. Publication has three separate steps:
+
+1. **Build** — `cache_*_to_zarr()` writes components into the final release
+   directory (or into a staging directory). It records only component
+   metadata and checksums; it never writes `current.json`. Before the first
+   final-directory write the release id is reserved atomically. Final release
+   components are write-once, and an interrupted final build permanently burns
+   that id. Use a new release id, or build in staging, to retry.
+2. **Seal** — `seal_release()` verifies the complete manifest, component
+   checksums/sidecars and `basins.json`, then writes `sealed.json` last. A
+   sealed release no longer needs the publishing process: any later process
+   can promote it.
+3. **Promote** — `promote_release()` is the only writer of `current.json`. It
+   verifies the sealed release and appends an immutable commit object with a
+   create-only conditional PUT. The commit sequence is the authoritative
+   current pointer; `current.json` is updated only as its cache.
 
 ```python
 ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
-ds.cache_timeseries_to_zarr()
-ds.cache_attributes_to_zarr()
+expected = ds.current_revision
+with ds.publish_lock():
+    ds.cache_timeseries_to_zarr()
+    ds.cache_attributes_to_zarr()
+    ds.seal_release()
+ds.promote_release("2026.12.1", expected_revision=expected)
 ```
 
-A completed release is immutable: re-running either `cache_*_to_zarr()`
-against an already-published release raises `ReleaseError`. Publish a new
-release id (for example `2026.12.1`) instead. An incomplete, unpublished
-release can still be resumed after an interrupted writer run. Entering a
-write for a component that was already recorded clears that component's
-completion record first, so a failed rewrite cannot be promoted by the other
-component. If both components are complete but `current.json` write was
-interrupted, rerunning the publication command repairs the pointer without
-rewriting the components. Recovery checks the recorded pre-publication
-pointer and verifies the full release integrity first: a stale journal cannot
-roll back a newer `current` release, and checksum-less/legacy manifests or
-tampered component trees are not promoted. All `current.json` updates take a
-dataset-scoped pointer lock and re-check the pointer before writing, so
-concurrent publications cannot be rolled back; a transient journal read error
-aborts recovery without deleting the journal. An explicit `release` makes
-reads strict, but the explicit `cache_*_to_zarr()` call is still the publisher
-action; it runs only on a writable instance and is rejected for a completed
-component.
+Sealing does not change the current release. The current pointer moves only
+when `promote_release()` succeeds. Callers must pass the revision they
+observed (`expected_revision=ds.current_revision`). If another publisher
+advanced the pointer first, promotion raises `ReleaseConflictError` and leaves
+the newer pointer intact. If the target is already current — including after a
+lost response where the commit succeeded — promotion returns an idempotent
+success with `already_current=True`. A retry after a failed `current.json`
+cache write also succeeds because the commit is authoritative.
+
+### Resumable staging builds
+
+Use a staging id when a build may be interrupted and resumed:
+
+```python
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
+with ds.staging_publication("build-2026-12-01"):
+    ds.cache_timeseries_to_zarr()
+    ds.cache_attributes_to_zarr()
+
+# A later process may resume the same staging id. Re-entering a staging
+# component writer invalidates that staging component's old completion record
+# before overwriting its store.
+resumed = open_dataset("camels_fr", source="cloud", release="2026.12.1")
+with resumed.staging_publication("build-2026-12-01"):
+    resumed.cache_attributes_to_zarr()
+
+sealed = resumed.seal_release("2026.12.1", staging_id="build-2026-12-01")
+resumed.promote_release("2026.12.1", expected_revision=resumed.current_revision)
+```
+
+Staging builds never move `current.json`. Sealing copies the verified staging
+tree into a freshly reserved final directory (server-side copy on object
+stores), verifies the final tree and writes `sealed.json`. If the intended
+final id was already burned, open a new instance with a fresh release id and
+seal the same staging id; the copied manifest is rewritten to the new final
+id before verification. A failed final seal burns only that final id; the
+staging tree remains intact.
+
+An explicit `release` makes reads strict; the explicit `cache_*_to_zarr()`
+call remains the writer action, runs only on a writable instance and is
+rejected for a sealed release or an already-recorded final component.
 
 Some attribute builders derive `p_mean` from the precipitation timeseries;
 `GrdcCaravan`'s timeseries writer reads attributes. While a new release is
@@ -257,11 +320,12 @@ with each Zarr store's full object-tree checksum and sidecar metadata.
 `basins.json` is the station index. A component pointer (`attributes`,
 `timeseries`, `stations`) is written only after that component's writer
 finished and its metadata callback ran; an interrupted writer that left only
-`.zgroup` is never promoted to `current.json`, and `verify_release()` rejects
-incomplete releases. If no current release
-exists and `release` is omitted, the first publication uses the current UTC
-month as `YYYY.MM.0` (override with `HYDRODATASET_RELEASE_ID`); republishing
-once `current.json` exists requires passing an explicit release id.
+`.zgroup` is never sealed or promoted, and `verify_release()` rejects
+incomplete releases. Final component stores are write-once; only staging
+components may be rewritten. If no current release exists and `release` is
+omitted, the first publication uses the current UTC month as `YYYY.MM.0`
+(override with `HYDRODATASET_RELEASE_ID`); republishing once a current release
+exists requires passing an explicit release id.
 
 When publishing from a source archive without `.git`, set
 `HYDRODATASET_GIT_COMMIT` (and optionally `HYDRODATASET_GIT_DIRTY=0|1`) before
@@ -315,41 +379,60 @@ published before tree checksums were introduced do not contain the
 `checksum.components` block and cannot be verified with this method; publish a
 new release to get full verification metadata.
 
-### Distributed publish lock
+### Build locks and pointer commits
 
-Publishing uses a lease-based lock object at
-`releases/<release_id>/publish.lock.json`. It is created with an atomic
+Build locks live outside the release and staging trees:
+
+```text
+zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.json
+zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.released.json
+zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.revoked.json
+zarr/<dataset>/locks/staging/<staging_id>/...
+```
+
+Each acquisition creates an immutable generation lease with an atomic
 conditional PUT (AWS S3/MinIO `If-None-Match: *`, Alibaba Cloud OSS
-`x-oss-forbid-overwrite: true`), so two publishers with write access cannot
-hold the same release lock at the same time. All `current.json` updates also
-take a dataset-scoped pointer lock at
-`zarr/<dataset>/current.lock.json`; the pointer is re-checked under that lock
-before writing, so concurrent publications or recovery cannot roll it back.
+`x-oss-forbid-overwrite: true`), so two publishers cannot hold the same build
+lock at the same time. Release and takeover never delete lock objects: the
+owner writes a create-only `.released` marker and an administrator writes a
+`.revoked` marker bound to one generation. A process that resumes after its
+lease was revoked therefore cannot delete or affect a newer holder's
+generation.
 
 `cache_attributes_to_zarr()` and `cache_timeseries_to_zarr()` acquire the lock
-automatically. To keep a multi-step publication under one lock, wrap both
-calls:
+automatically. To keep a multi-step publication under one lock, wrap the whole
+build and seal:
 
 ```python
 ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
 with ds.publish_lock(ttl_seconds=3600, timeout=0):
     ds.cache_timeseries_to_zarr()
     ds.cache_attributes_to_zarr()
+    ds.seal_release()
 ```
 
 - `timeout` controls how long to wait for an existing lock; `0` fails fast.
-- The lock payload records owner, token, acquisition time and expiry.
-- If a process crashes, a later publisher sees a stale lock and must clear it
-  explicitly after confirming no publisher is still running. The method below
-  clears both the release lock and the dataset pointer lock:
+- The lease payload records owner, token, generation, acquisition time and
+  expiry.
+- If a process crashes, a later publisher sees a stale lock and raises
+  `ReleaseLockError`. After confirming no publisher is still running, an
+  administrator must revoke only the specified lock:
 
 ```python
-ds.force_unlock_release("2026.12.4")
+ds.force_unlock_release("2026.12.4")     # one release build lock
+ds.force_unlock_staging("build-2026-12-01")  # one staging build lock
 ```
 
+- Revocation targets the generation inspected by the admin call and never
+  touches another release lock, another staging lock, or a newer generation.
+  There is no dataset pointer lock: the current pointer is changed only by
+  append-only commit CAS, so an old process cannot overwrite a newer commit
+  even if its build lock expired or was taken over.
 - `publish_lock` is available for every release-aware cloud reader. Readers
-  do not acquire the lock. Normal single-publisher workflows are safe without
-  manual lock handling because the cache writers acquire it themselves.
+  and `promote_release()` never need a build lock; `seal_release()` uses the
+  same build lock as the writers (or reuses an outer `publish_lock`). Normal
+  single-publisher workflows are safe without manual lock handling because the
+  cache writers and `seal_release()` acquire it themselves.
 
 ## Release-aware cloud Zarr layout
 
@@ -360,11 +443,15 @@ settings), `uri` binding and explicit `attributes_uri` / `timeseries_uri`
 locations. Every cloud Zarr wrapper sets `_use_release_versioning = True`.
 The base class automatically wraps its `cache_attributes_to_zarr`,
 `cache_timeseries_to_zarr`, `cache_stations_to_zarr` and `read_object_ids`
-methods: writers acquire the publish lock and install manifest/checksum
-metadata, and station listings prefer the release Zarr coordinate. Legacy
-flat Zarr paths also respect the bound prefix (`s3://<bucket>/<prefix>/zarr/...`)
-and remain a code-level fallback for repositories whose datasets have no
-`current.json`; they were removed from the published bucket.
+methods: writers acquire the build lock, reserve the final id when needed and
+install manifest/checksum metadata, while `seal_release()` and
+`promote_release()` implement the completion and pointer steps. The base also
+exposes `current_revision` (the authoritative commit revision) and legacy
+`release_id` / `manifest` properties; station listings prefer the release Zarr
+coordinate. Legacy flat Zarr paths also respect the bound prefix
+(`s3://<bucket>/<prefix>/zarr/...`) and remain a code-level fallback for
+repositories whose datasets have no `current.json`; they were removed from the
+published bucket.
 
 The CLI exposes the same `--source` switch:
 
@@ -434,9 +521,9 @@ by an older release are not automatically invalidated for every dataset:
 - datasets with versioned cache names (for example CAMELS-CH
   `camels_ch_v0.9_*` or CAMELS-NZ `camels_nz_v5_d_*`) use a new cache file
   automatically, while older caches remain on disk until removed;
-- republish affected cloud caches under a new release id, then run
-  `verify_release()`; do not overwrite a completed release. Keep the old raw
-  data until the new release is checked.
+- republish affected cloud caches under a new release id, seal and promote the
+  new release, then run `verify_release()`; do not overwrite a sealed release.
+  Keep the old raw data until the new release is checked.
 
 ## Exploring Available Data
 
@@ -695,18 +782,24 @@ When `source="cloud"`, analysis-ready data is cached as Zarr stores on the bucke
 ```
 s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── current.json
-└── releases/
-    └── <release_id>/
-        ├── manifest.json
-        ├── basins.json
-        ├── attributes.zarr
-        ├── timeseries.zarr
-        └── stations.zarr          # optional (LamaH-CE)
+├── commits/<revision>.json
+├── staging/<staging_id>/          # resumable build area
+├── releases/<release_id>/
+│   ├── reserved.json
+│   ├── sealed.json
+│   ├── manifest.json
+│   ├── basins.json
+│   ├── attributes.zarr
+│   ├── timeseries.zarr
+│   └── stations.zarr              # optional (LamaH-CE)
+└── locks/                         # release and staging build locks
 ```
 
-`current.json` selects the default release; an explicit `release=...` pins an
-immutable one. Release stores are created by the writers and selected by
-`release_id` (see [Versioned and strictly read-only cloud
+The highest commit under `commits/` selects the default release, and
+`current.json` caches it; an explicit `release=...` pins an immutable one.
+Release stores are built by the cache writers, sealed with `seal_release()`
+and made current with `promote_release()` (see [Versioned and strictly
+read-only cloud
 reads](#versioned-and-strictly-read-only-cloud-reads)). Legacy flat stores
 `zarr/{dataset}_{attributes,timeseries}.zarr` are only a code-level fallback
 for repositories whose datasets have no `current.json`; they were removed from
@@ -755,9 +848,9 @@ All other datasets (the CAMELS series, LamaH, Simbi, …) write the full
 timeseries cache in one pass and take no `batch_size` argument.
 
 Once published, `read_ts_xrdataset` / `read_attr_xrdataset` read directly from
-the release selected by `current.json` (or by `release=...`). A completed
-release is never silently overwritten; publish a new release id to refresh
-the data.
+the release selected by the highest commit (cached in `current.json`) or by
+`release=...`. A sealed release is never silently overwritten; publish a new
+release id to refresh the data.
 
 #### Cloud configuration
 

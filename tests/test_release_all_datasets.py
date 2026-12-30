@@ -209,19 +209,25 @@ def auto_release(tmp_path, monkeypatch, fake_s3):
         return str(ts_path), {}, "rel-A", "timeseries", True
 
     monkeypatch.setattr(ds, "_resolve_zarr_path", _resolve)
-    lock_path = (
-        "bucket/zarr/auto_release/releases/rel-A/publish.lock.json"
-    )
+    lock_path = "bucket/zarr/auto_release/locks/releases/rel-A"
     ds.lock_probe = lambda: fake_s3.exists(lock_path)
     calls = []
 
-    def _update(kind, stations=None, *, variables=None, time_axis=None):
+    def _update(
+        kind,
+        stations=None,
+        *,
+        variables=None,
+        time_axis=None,
+        **kwargs,
+    ):
         calls.append(
             {
                 "kind": kind,
                 "stations": stations,
                 "variables": variables,
                 "time_axis": time_axis,
+                "staging_id": kwargs.get("staging_id"),
             }
         )
         ds._last_release_metadata_kind = kind
@@ -235,7 +241,10 @@ def test_generic_writer_locks_and_updates_manifest(auto_release):
     ds, calls, fake_s3, lock_path = auto_release
     ds.cache_attributes_to_zarr()
     assert ds.lock_observations == [True]
-    assert not fake_s3.exists(lock_path)
+    assert ds._held_publish_lock is None
+    assert fake_s3.exists(
+        f"{lock_path}/00000000000000000001.released.json"
+    )
     assert calls[0]["kind"] == "attributes"
     assert calls[0]["stations"] == ["b", "a"]
     assert calls[0]["variables"]["area_km2"]["dims"] == ["basin"]
@@ -243,7 +252,10 @@ def test_generic_writer_locks_and_updates_manifest(auto_release):
 
     ds.cache_timeseries_to_zarr()
     assert ds.lock_observations == [True, True]
-    assert not fake_s3.exists(lock_path)
+    assert ds._held_publish_lock is None
+    assert fake_s3.exists(
+        f"{lock_path}/00000000000000000002.released.json"
+    )
     ts_call = calls[1]
     assert ts_call["kind"] == "timeseries"
     assert ts_call["stations"] == ["b", "a"]
@@ -333,23 +345,37 @@ def test_publishing_reads_fallback_to_legacy_store(fake_s3, monkeypatch):
     assert opened[1] == "s3://bucket/zarr/auto_release_timeseries.zarr"
 
 
-def test_incomplete_release_can_be_resumed(fake_s3):
+def test_unreserved_final_release_cannot_be_resumed(fake_s3):
     ds = _AutoReleaseDataset("s3://bucket/", release="rel-A")
     fake_s3.add(
         "bucket/zarr/auto_release/releases/rel-A/attributes.zarr/.zgroup",
         b"{}",
     )
-    out, _opts, release_id, kind, use_release = ds._resolve_zarr_path(
-        "auto_release_attributes.zarr", write=True
-    )
+    with pytest.raises(release.ReleaseError, match="already exists|reserve"):
+        ds._resolve_zarr_path("auto_release_attributes.zarr", write=True)
+
+    # Staging is the supported resumable build area.
+    staging = _AutoReleaseDataset("s3://bucket/", release="rel-A")
+    with staging.staging_publication("build-1"):
+        out, _opts, release_id, kind, use_release = staging._resolve_zarr_path(
+            "auto_release_attributes.zarr", write=True
+        )
     assert release_id == "rel-A"
     assert kind == "attributes"
     assert use_release is True
-    assert out.endswith("/releases/rel-A/attributes.zarr")
+    assert out.endswith("/staging/build-1/attributes.zarr")
 
 
 def test_optional_stations_component_is_versioned_and_verified(fake_s3):
     base = "bucket/zarr/lamah_ce/releases/rel-A"
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="lamah_ce",
+        release_id="rel-A",
+        build_token="token",
+    )
     fake_s3.add(f"{base}/stations.zarr/.zgroup", b"{}")
     manifest = release.update_release_metadata(
         fake_s3,
@@ -372,6 +398,7 @@ def test_optional_stations_component_is_versioned_and_verified(fake_s3):
                 },
             }
         },
+        build_token="token",
     )
     assert manifest["stations"] == "stations.zarr"
     assert "stations" in manifest["checksum"]["components"]
@@ -387,6 +414,7 @@ def test_optional_stations_component_is_versioned_and_verified(fake_s3):
             release_id="rel-A",
             kind=kind,
             stations=["1", "2"],
+            build_token="token",
         )
 
     report = release.verify_release_integrity(

@@ -16,6 +16,7 @@ from hydrodataset.configs.release import (
     ReleaseLockError,
 )
 from tests.test_release_versioning import _FakeS3
+from tests.release_helpers import add_component, record_component
 
 
 @pytest.fixture
@@ -37,18 +38,6 @@ def fake_s3(monkeypatch):
         },
     )
     return fs
-
-
-@pytest.fixture(autouse=True)
-def fake_conditional_put(monkeypatch):
-    def _put(fs, bucket, key, data):
-        full = f"{bucket}/{key}"
-        if fs.exists(full):
-            return False
-        fs.add(full, data)
-        return True
-
-    monkeypatch.setattr(release, "_conditional_put_object", _put)
 
 
 def _add_store(fake_s3, release_id: str, kind: str):
@@ -100,6 +89,14 @@ def test_tree_checksum_is_deterministic_and_detects_changes(fake_s3):
 
 
 def test_manifest_contains_component_tree_checksums(fake_s3):
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        build_token="token",
+    )
     _add_store(fake_s3, "rel-A", "attributes")
     manifest = release.update_release_metadata(
         fake_s3,
@@ -109,6 +106,7 @@ def test_manifest_contains_component_tree_checksums(fake_s3):
         release_id="rel-A",
         kind="attributes",
         stations=["01013500"],
+        build_token="token",
     )
     attr = manifest["checksum"]["components"]["attributes"]
     assert attr["algorithm"] == "sha256-tree-v1"
@@ -136,6 +134,7 @@ def test_manifest_contains_component_tree_checksums(fake_s3):
         release_id="rel-A",
         kind="timeseries",
         stations=["01013500"],
+        build_token="token",
     )
     assert set(manifest2["checksum"]["components"]) == {
         "attributes",
@@ -144,10 +143,18 @@ def test_manifest_contains_component_tree_checksums(fake_s3):
     assert (
         manifest2["checksum"]["components"]["attributes"] == attr
     )
-    assert "bucket/zarr/camels_us/current.json" in fake_s3.files
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
 
 
 def test_verify_release_integrity_success_and_detects_tampering(fake_s3):
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        build_token="token",
+    )
     _add_store(fake_s3, "rel-A", "attributes")
     release.update_release_metadata(
         fake_s3,
@@ -157,6 +164,7 @@ def test_verify_release_integrity_success_and_detects_tampering(fake_s3):
         release_id="rel-A",
         kind="attributes",
         stations=["01013500"],
+        build_token="token",
     )
     _add_store(fake_s3, "rel-A", "timeseries")
     release.update_release_metadata(
@@ -167,6 +175,7 @@ def test_verify_release_integrity_success_and_detects_tampering(fake_s3):
         release_id="rel-A",
         kind="timeseries",
         stations=["01013500"],
+        build_token="token",
     )
 
     report = release.verify_release_integrity(
@@ -195,6 +204,14 @@ def test_verify_release_integrity_success_and_detects_tampering(fake_s3):
 
 
 def test_verify_release_integrity_detects_sidecar_tampering(fake_s3):
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        build_token="token",
+    )
     _add_store(fake_s3, "rel-A", "attributes")
     release.update_release_metadata(
         fake_s3,
@@ -204,6 +221,7 @@ def test_verify_release_integrity_detects_sidecar_tampering(fake_s3):
         release_id="rel-A",
         kind="attributes",
         stations=["01013500"],
+        build_token="token",
     )
     _add_store(fake_s3, "rel-A", "timeseries")
     release.update_release_metadata(
@@ -214,6 +232,7 @@ def test_verify_release_integrity_detects_sidecar_tampering(fake_s3):
         release_id="rel-A",
         kind="timeseries",
         stations=["01013500"],
+        build_token="token",
     )
     fake_s3.add(
         "bucket/zarr/camels_us/releases/rel-A/checksums.attributes.json",
@@ -231,6 +250,14 @@ def test_verify_release_integrity_detects_sidecar_tampering(fake_s3):
 
 def test_verify_release_method(fake_s3):
     ds = CamelsUs("s3://bucket/", release="rel-A", read_only=True)
+    release.reserve_release(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        build_token="token",
+    )
     _add_store(fake_s3, "rel-A", "attributes")
     release.update_release_metadata(
         fake_s3,
@@ -240,6 +267,7 @@ def test_verify_release_method(fake_s3):
         release_id="rel-A",
         kind="attributes",
         stations=["01013500"],
+        build_token="token",
     )
     _add_store(fake_s3, "rel-A", "timeseries")
     release.update_release_metadata(
@@ -250,6 +278,7 @@ def test_verify_release_method(fake_s3):
         release_id="rel-A",
         kind="timeseries",
         stations=["01013500"],
+        build_token="token",
     )
     assert ds.verify_release()["verified"] is True
 
@@ -257,12 +286,15 @@ def test_verify_release_method(fake_s3):
 def test_publish_lock_blocks_second_owner_and_releases(fake_s3):
     first = CamelsUs("s3://bucket/", release="rel-A")
     second = CamelsUs("s3://bucket/", release="rel-A")
-    lock_key = release.release_paths(
+    lock_prefix = release.release_paths(
         "bucket", "", "camels_us", "rel-A"
-    )["lock"].removeprefix("s3://")
+    )["locks"].removeprefix("s3://")
 
     with first.publish_lock() as lock:
-        assert fake_s3.exists(lock_key)
+        assert lock.is_held()
+        assert fake_s3.exists(
+            f"{lock_prefix}/{lock.generation:020d}.json"
+        )
         assert isinstance(lock, PublishLock)
         with pytest.raises(ReleaseLockError, match="locked"):
             with second.publish_lock():
@@ -270,21 +302,27 @@ def test_publish_lock_blocks_second_owner_and_releases(fake_s3):
         with pytest.raises(ValueError, match="does not match"):
             with first.publish_lock("rel-B"):
                 pass
-    assert not fake_s3.exists(lock_key)
-    with second.publish_lock():
-        assert fake_s3.exists(lock_key)
-    assert not fake_s3.exists(lock_key)
+    assert not lock.is_held()
+    with second.publish_lock() as lock2:
+        assert lock2.generation == 2
+        assert lock2.is_held()
+        assert fake_s3.exists(
+            f"{lock_prefix}/{lock2.generation:020d}.json"
+        )
+    assert not lock2.is_held()
 
 
 def test_stale_lock_requires_force_unlock(fake_s3):
     ds = CamelsUs("s3://bucket/", release="rel-A")
-    lock_path = release.release_paths(
+    lock_prefix = release.release_paths(
         "bucket", "", "camels_us", "rel-A"
-    )["lock"]
+    )["locks"]
     stale = {
-        "lock_version": 1,
+        "lock_version": 2,
         "dataset": "camels_us",
         "release_id": "rel-A",
+        "staging_id": None,
+        "generation": 1,
         "owner": "dead-host:1:old",
         "token": "old-token",
         "acquired_at": (
@@ -295,24 +333,25 @@ def test_stale_lock_requires_force_unlock(fake_s3):
         ).isoformat(),
     }
     fake_s3.add(
-        lock_path.removeprefix("s3://"),
+        f"{lock_prefix.removeprefix('s3://')}/00000000000000000001.json",
         json.dumps(stale).encode("utf-8"),
     )
     with pytest.raises(ReleaseLockError, match="Stale publish lock"):
         with ds.publish_lock():
             pass
     ds.force_unlock_release()
-    assert not fake_s3.exists(lock_path.removeprefix("s3://"))
-    with ds.publish_lock():
-        assert fake_s3.exists(lock_path.removeprefix("s3://"))
+    assert fake_s3.exists(
+        f"{lock_prefix.removeprefix('s3://')}/00000000000000000001.revoked.json"
+    )
+    with ds.publish_lock() as lock:
+        assert lock.generation == 2
+        assert lock.is_held()
 
 
 def test_publish_lock_refresh_preserves_token(fake_s3):
     ds = CamelsUs("s3://bucket/", release="rel-A")
-    lock_path = release.release_paths(
-        "bucket", "", "camels_us", "rel-A"
-    )["lock"].removeprefix("s3://")
     with ds.publish_lock() as lock:
+        lock_path = lock._lease_uri(lock.generation).removeprefix("s3://")
         before = json.loads(fake_s3.files[lock_path].decode())
         lock.refresh()
         after = json.loads(fake_s3.files[lock_path].decode())
@@ -323,13 +362,11 @@ def test_publish_lock_refresh_preserves_token(fake_s3):
 
 def test_cache_writer_holds_lock_during_body_and_releases(fake_s3, monkeypatch):
     ds = CamelsUs("s3://bucket/", release="rel-A")
-    lock_path = release.release_paths(
-        "bucket", "", "camels_us", "rel-A"
-    )["lock"].removeprefix("s3://")
     observed = []
 
     def _fake_path(zarr_name, write=False):
-        observed.append(fake_s3.exists(lock_path))
+        held = getattr(ds, "_held_publish_lock", None)
+        observed.append(held is not None and held.is_held())
         raise RuntimeError("stop before raw read")
 
     monkeypatch.setattr(ds, "_zarr_path_and_opts", _fake_path)
@@ -338,4 +375,9 @@ def test_cache_writer_holds_lock_during_body_and_releases(fake_s3, monkeypatch):
     with pytest.raises(RuntimeError, match="stop"):
         ds.cache_timeseries_to_zarr()
     assert observed == [True, True]
-    assert not fake_s3.exists(lock_path)
+    assert ds._held_publish_lock is None
+    lock_prefix = release.release_paths(
+        "bucket", "", "camels_us", "rel-A"
+    )["locks"].removeprefix("s3://")
+    assert fake_s3.exists(f"{lock_prefix}/00000000000000000001.released.json")
+    assert fake_s3.exists(f"{lock_prefix}/00000000000000000002.released.json")
