@@ -295,7 +295,7 @@ def test_release_entrypoints_never_access_raw(s3_config, monkeypatch):
     )["streamflow"].values.flatten().tolist() == [1.0, 2.0]
 
 
-def test_component_uri_pair_must_be_complete(s3_config):
+def test_component_uri_pair_must_be_complete(s3_config, tmp_path):
     with pytest.raises(ValueError, match="provided together"):
         CamelsUs(
             "s3://bound-bucket/team-a",
@@ -306,12 +306,12 @@ def test_component_uri_pair_must_be_complete(s3_config):
             "s3://bound-bucket/team-a",
             timeseries_uri="s3://store-bucket/release-A/timeseries.zarr",
         )
-    with pytest.raises(ValueError, match="s3://"):
-        CamelsUs(
-            "D:/local/data",
-            attributes_uri="s3://store-bucket/release-A/attributes.zarr",
-            timeseries_uri="s3://store-bucket/release-A/timeseries.zarr",
-        )
+        with pytest.raises(ValueError, match="s3://"):
+            CamelsUs(
+                str(tmp_path),
+                attributes_uri="s3://store-bucket/release-A/attributes.zarr",
+                timeseries_uri="s3://store-bucket/release-A/timeseries.zarr",
+            )
     with pytest.raises(ValueError, match="must be an s3:// URI"):
         CamelsUs(
             "s3://bound-bucket/team-a",
