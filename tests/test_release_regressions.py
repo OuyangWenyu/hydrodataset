@@ -235,7 +235,95 @@ def test_pointer_write_failure_can_be_recovered_by_rerunning_publication(
     assert report["verified"] is True
 
 
-def test_complete_manifest_without_current_is_finalized_by_metadata_retry():
+def test_stale_pending_marker_cannot_rollback_newer_current(fake_s3):
+    for release_id in ("rel-1", "rel-2"):
+        base = f"bucket/zarr/retry_publisher/releases/{release_id}"
+        fake_s3.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+        release.update_release_metadata(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="retry_publisher",
+            release_id=release_id,
+            kind="attributes",
+            stations=["01013500"],
+        )
+        fake_s3.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+        release.update_release_metadata(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="retry_publisher",
+            release_id=release_id,
+            kind="timeseries",
+            stations=["01013500"],
+        )
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-2"}
+
+    # Simulate a current.json write that succeeded for rel-1, followed by a
+    # failed removal of rel-1's pending journal, and then a newer rel-2.
+    base1 = "bucket/zarr/retry_publisher/releases/rel-1"
+    release.write_json(
+        fake_s3,
+        f"s3://{base1}/publish.pending.json",
+        {"release_id": "rel-1", "previous_current": None},
+    )
+    ds = _RetryPublisher("s3://bucket/", release="rel-1")
+    with pytest.raises(release.ReleaseError, match="immutable"):
+        ds.cache_attributes_to_zarr()
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-2"}
+    assert f"{base1}/publish.pending.json" not in fake_s3.files
+
+
+def test_pointer_retry_does_not_promote_tampered_component(
+    fake_s3, monkeypatch
+):
+    base = "bucket/zarr/retry_publisher/releases/rel-A"
+    fake_s3.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id="rel-A",
+        kind="attributes",
+        stations=["01013500"],
+    )
+    fake_s3.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+    real_write_json = release.write_json
+    injected = {"failed": False}
+
+    def _flaky_write_json(fs, uri, payload):
+        if uri.endswith("/current.json") and not injected["failed"]:
+            injected["failed"] = True
+            raise RuntimeError("injected current pointer write failure")
+        return real_write_json(fs, uri, payload)
+
+    monkeypatch.setattr(release, "write_json", _flaky_write_json)
+    with pytest.raises(RuntimeError, match="injected"):
+        release.update_release_metadata(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="retry_publisher",
+            release_id="rel-A",
+            kind="timeseries",
+            stations=["01013500"],
+        )
+    monkeypatch.setattr(release, "write_json", real_write_json)
+    fake_s3.add(f"{base}/timeseries.zarr/tampered-object", b"tampered")
+
+    ds = _RetryPublisher("s3://bucket/", release="rel-A")
+    with pytest.raises(release.ReleaseIntegrityError):
+        ds.cache_attributes_to_zarr()
+    assert "bucket/zarr/retry_publisher/current.json" not in fake_s3.files
+
+
+def test_complete_manifest_without_checksums_is_not_promoted():
     fs = _FakeS3()
     base = "bucket/zarr/demo/releases/r1"
     fs.add(f"{base}/attributes.zarr/.zgroup", b"{}")
@@ -249,19 +337,17 @@ def test_complete_manifest_without_current_is_finalized_by_metadata_retry():
     release.write_json(fs, f"s3://{base}/manifest.json", manifest)
     fs.add(f"{base}/publish.pending.json", b'{"release_id": "r1"}')
 
-    release.update_release_metadata(
-        fs,
-        bucket="bucket",
-        prefix="",
-        dataset_id="demo",
-        release_id="r1",
-        kind="timeseries",
-        stations=["a"],
-    )
-    assert json.loads(
-        fs.files["bucket/zarr/demo/current.json"].decode()
-    ) == {"release_id": "r1"}
-    assert f"{base}/publish.pending.json" not in fs.files
+    with pytest.raises(release.ReleaseIntegrityError, match="checksum"):
+        release.update_release_metadata(
+            fs,
+            bucket="bucket",
+            prefix="",
+            dataset_id="demo",
+            release_id="r1",
+            kind="timeseries",
+            stations=["a"],
+        )
+    assert "bucket/zarr/demo/current.json" not in fs.files
 
 
 def test_explicit_component_uris_read_object_ids_without_current(s3_config):

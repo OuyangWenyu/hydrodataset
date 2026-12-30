@@ -294,21 +294,52 @@ def finalize_release_if_pending(
         return False
     pending_key = paths["pending"].removeprefix("s3://")
     pending = fs.exists(pending_key)
+    pending_payload = None
+    if pending:
+        try:
+            pending_payload = read_json(fs, paths["pending"])
+        except Exception:
+            pending_payload = {}
     current = read_current_release(fs, bucket, prefix, dataset_id)
     if current == release_id:
         if pending:
             fs.rm(pending_key)
             return True
         return False
-    if not (pending or current is None):
+    if pending:
+        previous_current = (
+            pending_payload.get("previous_current")
+            if isinstance(pending_payload, dict)
+            else None
+        )
+        if previous_current != current:
+            # Another publication advanced the pointer after this release.
+            # Discard the stale journal and never roll current backwards.
+            fs.rm(pending_key)
+            return False
+    elif current is not None:
         return False
     if not (
         fs.exists(paths["attributes"].removeprefix("s3://"))
         and fs.exists(paths["timeseries"].removeprefix("s3://"))
     ):
         return False
+    # Never promote a release whose object trees or metadata no longer match
+    # the manifest.  This also rejects legacy manifests without component
+    # checksums instead of treating mere component names / .zgroup as proof.
+    verify_release_integrity(
+        fs,
+        bucket=bucket,
+        prefix=prefix,
+        dataset_id=dataset_id,
+        release_id=release_id,
+    )
     if not pending:
-        write_json(fs, paths["pending"], {"release_id": release_id})
+        write_json(
+            fs,
+            paths["pending"],
+            {"release_id": release_id, "previous_current": current},
+        )
     write_json(fs, paths["current"], {"release_id": release_id})
     fs.rm(pending_key)
     return True
@@ -847,7 +878,11 @@ def update_release_metadata(
     if has_attrs and has_ts:
         # Journal the finalization before touching manifest/current so a
         # failed current.json write can be recovered by retrying publication.
-        write_json(fs, paths["pending"], {"release_id": release_id})
+        write_json(
+            fs,
+            paths["pending"],
+            {"release_id": release_id, "previous_current": current},
+        )
     write_json(fs, paths["manifest"], manifest)
     # current.json represents a complete release: both attributes and
     # timeseries must exist, otherwise a normal read could latch onto a

@@ -89,7 +89,10 @@
 -   Rewriting an already-recorded component clears its completion record
     before the writer may overwrite its store, and a complete manifest whose
     `current.json` write failed is finalized by rerunning publication without
-    rewriting the components.
+    rewriting the components. Recovery journals record the pre-publication
+    pointer and require full tree/integrity verification before promotion, so
+    a stale journal cannot roll back a newer current release and unverified or
+    checksum-less legacy manifests are not promoted.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.
     LamaH-CE station topology re-resolves its target after lazy publication

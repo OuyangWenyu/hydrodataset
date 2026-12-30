@@ -226,9 +226,13 @@ write for a component that was already recorded clears that component's
 completion record first, so a failed rewrite cannot be promoted by the other
 component. If both components are complete but `current.json` write was
 interrupted, rerunning the publication command repairs the pointer without
-rewriting the components. An explicit `release` makes reads strict, but the
-explicit `cache_*_to_zarr()` call is still the publisher action; it runs only
-on a writable instance and is rejected for a completed component.
+rewriting the components. Recovery checks the recorded pre-publication
+pointer and verifies the full release integrity first: a stale journal cannot
+roll back a newer `current` release, and checksum-less/legacy manifests or
+tampered component trees are not promoted. An explicit `release` makes reads
+strict, but the explicit `cache_*_to_zarr()` call is still the publisher
+action; it runs only on a writable instance and is rejected for a completed
+component.
 
 Some attribute builders derive `p_mean` from the precipitation timeseries;
 `GrdcCaravan`'s timeseries writer reads attributes. While a new release is
