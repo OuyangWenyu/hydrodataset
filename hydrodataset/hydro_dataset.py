@@ -28,6 +28,8 @@ from hydrodataset.configs.release import (
     ReleaseNotReadyError,
     ZARR_SCHEMA_VERSION,
     default_release_id,
+    finalize_release_if_pending,
+    invalidate_release_component,
     read_current_release,
     read_manifest,
     release_paths,
@@ -90,6 +92,52 @@ def _release_writer(method, kind: str):
             )
         release_id = self._resolve_release_id(write=True)
         with self.publish_lock(release_id):
+            bucket, prefix, _ = self._zarr_storage_config()
+            fs = self._make_s3fs()
+            manifest = read_manifest(
+                fs,
+                bucket,
+                prefix,
+                self._release_dataset_id(),
+                release_id,
+            )
+            if isinstance(manifest, dict) and (
+                manifest.get("attributes") and manifest.get("timeseries")
+            ):
+                if manifest.get(kind) and finalize_release_if_pending(
+                    fs,
+                    bucket=bucket,
+                    prefix=prefix,
+                    dataset_id=self._release_dataset_id(),
+                    release_id=release_id,
+                    manifest=manifest,
+                ):
+                    self._recovered_release_id = release_id
+                    print(
+                        f"Release {release_id} was already complete; "
+                        "repaired current.json without rewriting components."
+                    )
+                    return None
+                if (
+                    manifest.get(kind)
+                    and self._recovered_release_id == release_id
+                ):
+                    # A multi-step retry may call writers in sequence after we
+                    # recovered a pending current pointer; the remaining
+                    # already-published components are idempotent no-ops.
+                    return None
+                raise ReleaseError(
+                    f"release {release_id} is immutable and already "
+                    "published; publish a new release id instead"
+                )
+            invalidate_release_component(
+                fs,
+                bucket=bucket,
+                prefix=prefix,
+                dataset_id=self._release_dataset_id(),
+                release_id=release_id,
+                kind=kind,
+            )
             self._publishing_release = True
             try:
                 self._last_release_metadata_kind = None
@@ -427,6 +475,7 @@ class HydroDataset(ABC):
         self._held_publish_lock = None
         self._last_release_metadata_kind = None
         self._publishing_release = False
+        self._recovered_release_id = None
 
         # Merge static variable definitions
         self._static_variable_definitions = self._base_static_definitions.copy()
@@ -1025,16 +1074,24 @@ class HydroDataset(ABC):
         paths = release_paths(
             bucket, prefix, self._release_dataset_id(), release_id
         )
-        if write and self._make_s3fs().exists(
-            paths[kind].removeprefix("s3://")
-        ):
+        if write:
             # Completed releases are immutable.  An incomplete, unpublished
-            # release may be resumed after a failed/interrupted writer run.
+            # release may be resumed after a failed/interrupted writer run;
+            # entering a write invalidates the component's old completion
+            # record before the writer can overwrite its store.
             if self._release_is_complete(release_id):
                 raise ReleaseError(
                     f"release {release_id} is immutable: {kind}.zarr already "
                     f"exists at {paths[kind]}; publish a new release id instead"
                 )
+            invalidate_release_component(
+                self._make_s3fs(),
+                bucket=bucket,
+                prefix=prefix,
+                dataset_id=self._release_dataset_id(),
+                release_id=release_id,
+                kind=kind,
+            )
         return paths[kind], opts, release_id, kind, True
 
     def _release_is_complete(self, release_id: str) -> bool:

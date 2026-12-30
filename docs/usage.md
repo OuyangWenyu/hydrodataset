@@ -221,10 +221,14 @@ ds.cache_attributes_to_zarr()
 A completed release is immutable: re-running either `cache_*_to_zarr()`
 against an already-published release raises `ReleaseError`. Publish a new
 release id (for example `2026.12.1`) instead. An incomplete, unpublished
-release can still be resumed after an interrupted writer run. An explicit
-`release` makes reads strict, but the explicit `cache_*_to_zarr()` call is
-still the publisher action; it runs only on a writable instance and is
-rejected for a completed component.
+release can still be resumed after an interrupted writer run. Entering a
+write for a component that was already recorded clears that component's
+completion record first, so a failed rewrite cannot be promoted by the other
+component. If both components are complete but `current.json` write was
+interrupted, rerunning the publication command repairs the pointer without
+rewriting the components. An explicit `release` makes reads strict, but the
+explicit `cache_*_to_zarr()` call is still the publisher action; it runs only
+on a writable instance and is rejected for a completed component.
 
 Some attribute builders derive `p_mean` from the precipitation timeseries;
 `GrdcCaravan`'s timeseries writer reads attributes. While a new release is

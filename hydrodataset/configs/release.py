@@ -163,6 +163,9 @@ def release_paths(
             "timeseries": f"{base}/checksums.timeseries.json",
             "stations": f"{base}/checksums.stations.json",
         },
+        # Recovery journal for a complete manifest whose current.json pointer
+        # update was interrupted.
+        "pending": f"{base}/publish.pending.json",
         "lock": f"{base}/publish.lock.json",
     }
 
@@ -206,6 +209,109 @@ def read_current_release(
             f"{current_pointer_path(bucket, prefix, dataset_id)}"
         )
     return validate_release_id(pointer["release_id"])
+
+
+def invalidate_release_component(
+    fs,
+    *,
+    bucket: str,
+    prefix: Optional[str],
+    dataset_id: str,
+    release_id: str,
+    kind: str,
+) -> Optional[Dict[str, Any]]:
+    """Drop a component's completed marker before it is rewritten.
+
+    A writer may resume an incomplete release and overwrite an already
+    recorded component.  Clearing its manifest pointer, checksum entry and
+    metadata catalog before the first write prevents a failed rewrite from
+    leaving a stale "completed" record behind.
+    """
+    if kind not in ("attributes", "timeseries", "stations"):
+        raise ReleaseError(f"unknown release component: {kind!r}")
+    paths = release_paths(bucket, prefix, dataset_id, release_id)
+    manifest = read_json(fs, paths["manifest"])
+    if not isinstance(manifest, dict) or not manifest.get(kind):
+        return None
+    updated = dict(manifest)
+    updated[kind] = None
+    checksum = updated.get("checksum")
+    if isinstance(checksum, dict):
+        checksum = dict(checksum)
+        components = dict(checksum.get("components") or {})
+        components.pop(kind, None)
+        if components:
+            checksum["components"] = components
+        else:
+            checksum.pop("components", None)
+            checksum.pop("algorithm", None)
+            checksum.pop("basins", None)
+        updated["checksum"] = checksum or None
+    for catalog_name in ("variables", "time_axis"):
+        catalog = dict(updated.get(catalog_name) or {})
+        catalog.pop(kind, None)
+        updated[catalog_name] = catalog
+    if not (updated.get("attributes") or updated.get("timeseries")):
+        # With neither station-bearing component recorded, the old basins
+        # index is stale and may disagree with a resumed rewrite.
+        basin_key = paths["basin_index"].removeprefix("s3://")
+        if fs.exists(basin_key):
+            fs.rm(basin_key)
+        updated["basin_index"] = None
+        updated["basin_count"] = None
+        checksum = updated.get("checksum")
+        if isinstance(checksum, dict):
+            checksum = dict(checksum)
+            checksum.pop("basins", None)
+            updated["checksum"] = checksum or None
+    write_json(fs, paths["manifest"], updated)
+    return updated
+
+
+def finalize_release_if_pending(
+    fs,
+    *,
+    bucket: str,
+    prefix: Optional[str],
+    dataset_id: str,
+    release_id: str,
+    manifest: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Repair a completed release whose ``current.json`` write was interrupted.
+
+    Returns ``True`` when this call finalized the release or cleaned up a
+    pending marker for an already-current release.  A complete manifest with
+    no current pointer, or with the pending journal left by a failed pointer
+    write, is safe to finalize because the component completion records were
+    written only after the corresponding writers finished.
+    """
+    paths = release_paths(bucket, prefix, dataset_id, release_id)
+    if manifest is None:
+        manifest = read_json(fs, paths["manifest"])
+    if not isinstance(manifest, dict) or not (
+        manifest.get("attributes") and manifest.get("timeseries")
+    ):
+        return False
+    pending_key = paths["pending"].removeprefix("s3://")
+    pending = fs.exists(pending_key)
+    current = read_current_release(fs, bucket, prefix, dataset_id)
+    if current == release_id:
+        if pending:
+            fs.rm(pending_key)
+            return True
+        return False
+    if not (pending or current is None):
+        return False
+    if not (
+        fs.exists(paths["attributes"].removeprefix("s3://"))
+        and fs.exists(paths["timeseries"].removeprefix("s3://"))
+    ):
+        return False
+    if not pending:
+        write_json(fs, paths["pending"], {"release_id": release_id})
+    write_json(fs, paths["current"], {"release_id": release_id})
+    fs.rm(pending_key)
+    return True
 
 
 @lru_cache(maxsize=1)
@@ -628,6 +734,18 @@ def update_release_metadata(
     previous_complete = bool(
         previous.get("attributes") and previous.get("timeseries")
     )
+    if previous_complete and previous.get(kind):
+        if finalize_release_if_pending(
+            fs,
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=dataset_id,
+            release_id=release_id,
+            manifest=previous,
+        ):
+            return read_manifest(
+                fs, bucket, prefix, dataset_id, release_id
+            ) or previous
     if has_attrs and has_ts and (
         current == release_id or previous_complete
     ):
@@ -725,12 +843,19 @@ def update_release_metadata(
         time_axis=time_axis_catalog,
         created_at=previous.get("created_at"),
     )
+    pending_key = paths["pending"].removeprefix("s3://")
+    if has_attrs and has_ts:
+        # Journal the finalization before touching manifest/current so a
+        # failed current.json write can be recovered by retrying publication.
+        write_json(fs, paths["pending"], {"release_id": release_id})
     write_json(fs, paths["manifest"], manifest)
     # current.json represents a complete release: both attributes and
     # timeseries must exist, otherwise a normal read could latch onto a
     # half-built release and refuse to generate the missing component.
     if has_attrs and has_ts:
         write_json(fs, paths["current"], {"release_id": release_id})
+        if fs.exists(pending_key):
+            fs.rm(pending_key)
     return manifest
 
 

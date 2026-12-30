@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import xarray as xr
 import zarr
 
+from hydrodataset.camels_us import CamelsUs
 from hydrodataset.camels_fr import CamelsFr
 from hydrodataset.configs import release
+from hydrodataset.hydro_dataset import HydroDataset
 from hydrodataset.lamah_ce import LamahCe
 from tests.test_release_versioning import _FakeS3
 
@@ -24,6 +28,50 @@ def s3_config(monkeypatch):
             "secret_access_key": "secret",
         },
     )
+
+
+@pytest.fixture
+def fake_s3(monkeypatch, s3_config):
+    fs = _FakeS3()
+    monkeypatch.setattr(HydroDataset, "_make_s3fs", lambda self: fs)
+
+    def _put(fs_arg, bucket, key, data):
+        full = f"{bucket}/{key}"
+        if fs_arg.exists(full):
+            return False
+        fs_arg.add(full, data)
+        return True
+
+    monkeypatch.setattr(release, "_conditional_put_object", _put)
+    return fs
+
+
+class _RetryPublisher(HydroDataset):
+    """Minimal release-aware class whose writers must not run on recovery."""
+
+    _dataset_id = "retry_publisher"
+    _use_release_versioning = True
+
+    def __init__(self, uri, *, release=None, read_only=False):
+        super().__init__(uri, release=release, read_only=read_only)
+
+    @property
+    def _attributes_cache_filename(self):
+        return "retry_attributes.nc"
+
+    @property
+    def _timeseries_cache_filename(self):
+        return "retry_timeseries.nc"
+
+    @property
+    def default_t_range(self):
+        return ["2000-01-01", "2000-01-02"]
+
+    def cache_attributes_to_zarr(self):
+        raise AssertionError("attributes writer must not run on retry")
+
+    def cache_timeseries_to_zarr(self):
+        raise AssertionError("timeseries writer must not run on retry")
 
 
 def test_partial_timeseries_is_not_published_by_attributes_metadata():
@@ -69,6 +117,151 @@ def test_partial_timeseries_is_not_published_by_attributes_metadata():
     )
     assert manifest["timeseries"] is None
     assert "bucket/zarr/demo/current.json" not in fs.files
+
+
+def test_rewriting_recorded_attribute_invalidates_completion(fake_s3):
+    ds = CamelsUs("s3://bucket/", release="rel-A")
+    base = "bucket/zarr/camels_us/releases/rel-A"
+    fake_s3.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        kind="attributes",
+        stations=["01013500"],
+    )
+    manifest = json.loads(fake_s3.files[f"{base}/manifest.json"].decode())
+    assert manifest["attributes"] == "attributes.zarr"
+
+    # Entering a write for the already-recorded component invalidates its
+    # completion record before the writer may clear the old store.
+    out, _opts, release_id, kind, use_release = ds._resolve_zarr_path(
+        "camels_us_attributes.zarr", write=True
+    )
+    assert release_id == "rel-A" and kind == "attributes" and use_release
+    assert out.endswith("/releases/rel-A/attributes.zarr")
+    manifest = json.loads(fake_s3.files[f"{base}/manifest.json"].decode())
+    assert manifest["attributes"] is None
+    assert manifest["checksum"] is None or "attributes" not in manifest[
+        "checksum"
+    ].get("components", {})
+
+    # Simulate the interrupted rewrite losing the previous attributes store,
+    # then a successful timeseries publication.  The old attributes record
+    # must not let timeseries promote the release to current.
+    fake_s3.rm(f"{base}/attributes.zarr", recursive=True)
+    fake_s3.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        kind="timeseries",
+        stations=["01013500"],
+    )
+    assert "bucket/zarr/camels_us/current.json" not in fake_s3.files
+    with pytest.raises(release.ReleaseIntegrityError, match="incomplete"):
+        release.verify_release_integrity(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="camels_us",
+            release_id="rel-A",
+        )
+
+
+def test_pointer_write_failure_can_be_recovered_by_rerunning_publication(
+    fake_s3, monkeypatch
+):
+    base = "bucket/zarr/retry_publisher/releases/rel-A"
+    fake_s3.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id="rel-A",
+        kind="attributes",
+        stations=["01013500"],
+    )
+    fake_s3.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+
+    real_write_json = release.write_json
+    injected = {"failed": False}
+
+    def _flaky_write_json(fs, uri, payload):
+        if uri.endswith("/current.json") and not injected["failed"]:
+            injected["failed"] = True
+            raise RuntimeError("injected current pointer write failure")
+        return real_write_json(fs, uri, payload)
+
+    monkeypatch.setattr(release, "write_json", _flaky_write_json)
+    with pytest.raises(RuntimeError, match="injected"):
+        release.update_release_metadata(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="retry_publisher",
+            release_id="rel-A",
+            kind="timeseries",
+            stations=["01013500"],
+        )
+    assert "bucket/zarr/retry_publisher/current.json" not in fake_s3.files
+    assert f"{base}/publish.pending.json" in fake_s3.files
+    manifest = json.loads(fake_s3.files[f"{base}/manifest.json"].decode())
+    assert manifest["attributes"] and manifest["timeseries"]
+
+    monkeypatch.setattr(release, "write_json", real_write_json)
+    ds = _RetryPublisher("s3://bucket/", release="rel-A")
+    # The writer must not run; the wrapper only finalizes current.json.
+    ds.cache_attributes_to_zarr()
+    # A multi-step retry may then reach the other already-published writer.
+    ds.cache_timeseries_to_zarr()
+    current = json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    )
+    assert current == {"release_id": "rel-A"}
+    assert f"{base}/publish.pending.json" not in fake_s3.files
+    report = release.verify_release_integrity(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id="rel-A",
+    )
+    assert report["verified"] is True
+
+
+def test_complete_manifest_without_current_is_finalized_by_metadata_retry():
+    fs = _FakeS3()
+    base = "bucket/zarr/demo/releases/r1"
+    fs.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+    fs.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+    manifest = release.build_manifest(
+        dataset="demo",
+        release_id="r1",
+        attributes="attributes.zarr",
+        timeseries="timeseries.zarr",
+    )
+    release.write_json(fs, f"s3://{base}/manifest.json", manifest)
+    fs.add(f"{base}/publish.pending.json", b'{"release_id": "r1"}')
+
+    release.update_release_metadata(
+        fs,
+        bucket="bucket",
+        prefix="",
+        dataset_id="demo",
+        release_id="r1",
+        kind="timeseries",
+        stations=["a"],
+    )
+    assert json.loads(
+        fs.files["bucket/zarr/demo/current.json"].decode()
+    ) == {"release_id": "r1"}
+    assert f"{base}/publish.pending.json" not in fs.files
 
 
 def test_explicit_component_uris_read_object_ids_without_current(s3_config):
