@@ -111,7 +111,7 @@ s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── releases/
 │   └── <release_id>/
 │       ├── reserved.json           # create-only id reservation
-│       ├── sealed.json             # completion marker, written last
+│       ├── sealed.json             # seal record finalized by the lease decision
 │       ├── manifest.json
 │       ├── basins.json
 │       ├── attributes.zarr
@@ -126,10 +126,10 @@ The published bucket currently has 27 release roots: `camels_us` at
 `2026.12.3`, and the other 26 published roots at `2026.12.0`. CAMELS-NZ daily
 (`camels_nz_d`) has no cloud cache yet; only hourly `camels_nz_h` is published.
 
-`current.json` is a cache of the highest-numbered commit object under
-`commits/`. Newly promoted pointers store
-`{"release_id": "...", "revision": N}`; the commit log is authoritative, so a
-stale cache or an old writer cannot move the pointer backwards. Repositories
+The highest-numbered commit under `commits/` is authoritative. On AWS S3 and
+MinIO, promotion updates the advisory `current.json` cache with a conditional
+write so an older revision cannot replace a newer cached revision. For Alibaba
+Cloud OSS endpoints the publisher leaves `current.json` untouched. Repositories
 created before the commit log existed only have `current.json` (without a
 `revision` field); they remain readable and are treated as revision `0`.
 Production and reproducible runs should pin the release:
@@ -240,13 +240,14 @@ To publish a new release explicitly, use a writable instance with an explicit
    components are write-once, and an interrupted final build permanently burns
    that id. Use a new release id, or build in staging, to retry.
 2. **Seal** — `seal_release()` verifies the complete manifest, component
-   checksums/sidecars and `basins.json`, then writes `sealed.json` last. A
-   sealed release no longer needs the publishing process: any later process
-   can promote it.
+   checksums/sidecars and `basins.json`, then prepares `sealed.json`. Sealing
+   and revocation compete to create the same generation decision. A release
+   becomes eligible for promotion once the seal decision exists, even if the
+   original publisher exits before receiving its response.
 3. **Promote** — `promote_release()` is the only writer of `current.json`. It
    verifies the sealed release and appends an immutable commit object with a
    create-only conditional PUT. The commit sequence is the authoritative
-   current pointer; `current.json` is updated only as its cache.
+   current pointer; where enabled, `current.json` is updated as its cache.
 
 ```python
 ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
@@ -288,9 +289,11 @@ sealed = resumed.seal_release("2026.12.1", staging_id="build-2026-12-01")
 resumed.promote_release("2026.12.1", expected_revision=resumed.current_revision)
 ```
 
-Staging builds never move `current.json`. Sealing copies the verified staging
+Staging writers read dependencies from completed components recorded in the same
+staging manifest. An interrupted component must finish before a dependent writer
+can read it. Staging builds never move `current.json`. Sealing copies the verified staging
 tree into a freshly reserved final directory (server-side copy on object
-stores), verifies the final tree and writes `sealed.json`. If the intended
+stores), verifies the final tree and commits the seal decision. If the intended
 final id was already burned, open a new instance with a fresh release id and
 seal the same staging id; the copied manifest is rewritten to the new final
 id before verification. A failed final seal burns only that final id; the
@@ -302,8 +305,10 @@ rejected for a sealed release or an already-recorded final component.
 
 Some attribute builders derive `p_mean` from the precipitation timeseries;
 `GrdcCaravan`'s timeseries writer reads attributes. While a new release is
-being built, those cross-component reads can fall back to a legacy flat store
-only if one still exists in the repository. The published bucket no longer has
+being built, those cross-component reads resolve against the build target:
+staging builds read the same staging directory and do not fall back to the
+final release or a legacy flat store. Direct final builds may fall back to a
+legacy flat store only if one still exists. The published bucket no longer has
 flat stores, so publish in the safe order: `cache_timeseries_to_zarr()` before
 `cache_attributes_to_zarr()`; for `LamahCe` publish `cache_stations_to_zarr()`
 first, and for `GrdcCaravan` publish `cache_attributes_to_zarr()` first.
@@ -393,11 +398,10 @@ zarr/<dataset>/locks/staging/<staging_id>/...
 Each acquisition creates an immutable generation lease with an atomic
 conditional PUT (AWS S3/MinIO `If-None-Match: *`, Alibaba Cloud OSS
 `x-oss-forbid-overwrite: true`), so two publishers cannot hold the same build
-lock at the same time. Release and takeover never delete lock objects: the
-owner writes a create-only `.released` marker and an administrator writes a
-`.revoked` marker bound to one generation. A process that resumes after its
-lease was revoked therefore cannot delete or affect a newer holder's
-generation.
+lock at the same time. Sealing, release and revocation compete for one
+create-only `.decision.json` object per generation. The winning decision ends
+that lease. Release and revocation also record `.released` and `.revoked`
+markers for diagnostics.
 
 `cache_attributes_to_zarr()` and `cache_timeseries_to_zarr()` acquire the lock
 automatically. To keep a multi-step publication under one lock, wrap the whole
@@ -428,6 +432,12 @@ ds.force_unlock_staging("build-2026-12-01")  # one staging build lock
   There is no dataset pointer lock: the current pointer is changed only by
   append-only commit CAS, so an old process cannot overwrite a newer commit
   even if its build lock expired or was taken over.
+- `seal_release()` revalidates the exact lease generation immediately before
+  and after writing `sealed.json`. If the lock was revoked or taken over while
+  verification was running, sealing raises `ReleaseLockError` and the final
+  id is burned. A lost `sealed.json` response is treated as idempotent only
+  while the same generation is still held; `promote_release()` rejects burned
+  releases.
 - `publish_lock` is available for every release-aware cloud reader. Readers
   and `promote_release()` never need a build lock; `seal_release()` uses the
   same build lock as the writers (or reuses an outer `publish_lock`). Normal

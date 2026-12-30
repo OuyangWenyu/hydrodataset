@@ -115,7 +115,7 @@ def _release_writer(method, kind: str):
                 if self._last_release_metadata_kind != kind:
                     self._update_release_metadata_from_store(kind)
                 return result
-            except Exception as exc:
+            except BaseException as exc:
                 if staging_id is None:
                     # A final build id is single-use.  Once a write attempt
                     # fails, burn it so neither this process nor a later one
@@ -1097,7 +1097,7 @@ class HydroDataset(ABC):
         release_id = self._resolve_release_id(write=write)
         if release_id is None:
             return legacy, opts, None, kind, False
-        staging_id = getattr(self, "_staging_id", None) if write else None
+        staging_id = getattr(self, "_staging_id", None)
         paths = release_paths(
             bucket,
             prefix,
@@ -1639,10 +1639,27 @@ class HydroDataset(ABC):
             staging_id = getattr(self, "_staging_id", None)
         if staging_id is not None:
             staging_id = validate_release_id(staging_id)
-        if (
-            staging_id is None
-            and release_id in getattr(self, "_failed_seal_ids", set())
-        ):
+        if staging_id is None and release_id in self._failed_seal_ids:
+            # The decision may have committed even though both the PUT
+            # response and its read-back failed. Check before taking a lock:
+            # a committed decision has already ended the original lease.
+            bucket, prefix, _ = self._zarr_storage_config()
+            fs = self._make_s3fs()
+            dataset_id = self._release_dataset_id()
+            paths = release_paths(bucket, prefix, dataset_id, release_id)
+            sealed = None
+            if read_json(fs, paths["failed"]) is None:
+                sealed = read_sealed_marker(
+                    fs, bucket=bucket, prefix=prefix,
+                    dataset_id=dataset_id, release_id=release_id,
+                )
+            if sealed is not None:
+                return {
+                    "release_id": release_id,
+                    "sealed": True,
+                    "already_sealed": True,
+                    "manifest_sha256": sealed["manifest_sha256"],
+                }
             raise ReleaseError(
                 f"release {release_id} already failed to seal; publish a new "
                 "release id"
@@ -1665,8 +1682,10 @@ class HydroDataset(ABC):
                     release_id=release_id,
                     build_token=self._build_token,
                     staging_id=staging_id,
+                    lock_generation=lock.generation,
+                    lock_token=lock.token,
                 )
-            except Exception:
+            except BaseException:
                 if staging_id is None:
                     self._failed_seal_ids.add(release_id)
                 raise
@@ -1871,13 +1890,35 @@ class HydroDataset(ABC):
             )
             raise
         try:
+            staging_id = getattr(self, "_staging_id", None)
+            if self._publishing_release and staging_id is not None:
+                bucket, prefix, _ = self._zarr_storage_config()
+                manifest = read_manifest(
+                    self._make_s3fs(),
+                    bucket,
+                    prefix,
+                    self._release_dataset_id(),
+                    release_id,
+                    staging_id=staging_id,
+                )
+                if not isinstance(manifest, dict) or not manifest.get(kind):
+                    raise ReleaseNotReadyError(
+                        f"{kind} Zarr is not available as a completed "
+                        f"component of staging build {staging_id!r}",
+                        dataset=self._release_dataset_id(),
+                        store=out,
+                    )
             return self._open_zarr_pref_consolidated(out, opts)
         except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
             # While publishing a new release, a writer may need to read the
             # other component (for example to compute p_mean from the
             # precipitation timeseries).  The new release store may not exist
             # yet, so fall back to the pre-release flat store without writing.
-            if self._publishing_release and use_release:
+            if (
+                self._publishing_release
+                and use_release
+                and getattr(self, "_staging_id", None) is None
+            ):
                 try:
                     return self._open_zarr_pref_consolidated(
                         self._legacy_zarr_uri(zarr_name), opts
@@ -1896,6 +1937,7 @@ class HydroDataset(ABC):
                 self.read_only
                 or self.release is not None
                 or current_release_missing
+                or getattr(self, "_staging_id", None) is not None
             ):
                 raise ReleaseNotReadyError(
                     f"{kind} Zarr is not available for "

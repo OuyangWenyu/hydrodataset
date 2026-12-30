@@ -11,7 +11,7 @@ The published layout for release-aware datasets is::
     └── releases/
         └── <release_id>/
             ├── reserved.json         # create-only, written before the first byte
-            ├── sealed.json           # written last, after full verification
+            ├── sealed.json           # finalized by the build lease decision
             ├── manifest.json
             ├── basins.json
             ├── attributes.zarr
@@ -65,7 +65,7 @@ _RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _IN_MEMORY_CONDITIONAL_PUT_LOCK = threading.Lock()
 _COMMIT_FILE_RE = re.compile(r"^(\d{20})\.json$")
 _LOCK_LEASE_RE = re.compile(r"^(\d{20})\.json$")
-_LOCK_MARKER_RE = re.compile(r"^(\d{20})\.(released|revoked)\.json$")
+_LOCK_MARKER_RE = re.compile(r"^(\d{20})\.(released|revoked|decision)\.json$")
 
 # Upstream dataset releases as published by the source projects.  Unknown
 # datasets are recorded as None rather than guessed.
@@ -556,6 +556,106 @@ def _manifest_sha256(fs, paths: Dict[str, str]) -> str:
     ).hexdigest()
 
 
+def _read_lock_directory(
+    fs, lock_uri: str
+) -> tuple[Dict[int, str], Dict[str, set[int]]]:
+    """Return lease objects and release/revoke markers for one lock prefix."""
+    leases: Dict[int, str] = {}
+    markers: Dict[str, set[int]] = {"released": set(), "revoked": set()}
+    for path in _list_objects(fs, lock_uri):
+        name = path.rsplit("/", 1)[-1]
+        lease_match = _LOCK_LEASE_RE.match(name)
+        if lease_match:
+            leases[int(lease_match.group(1))] = path
+            continue
+        marker_match = _LOCK_MARKER_RE.match(name)
+        if marker_match:
+            kind = marker_match.group(2)
+            markers["released" if kind == "decision" else kind].add(
+                int(marker_match.group(1))
+            )
+    return leases, markers
+
+
+def _lock_expiry(payload: Dict[str, Any]) -> Optional[datetime]:
+    raw = payload.get("expires_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def lock_generation_is_held(
+    fs,
+    *,
+    bucket: str,
+    prefix: Optional[str],
+    dataset_id: str,
+    release_id: Optional[str] = None,
+    staging_id: Optional[str] = None,
+    generation: int,
+    token: str,
+) -> bool:
+    """Whether one exact lock generation is still the active lease."""
+    paths = release_paths(
+        bucket, prefix, dataset_id, release_id, staging_id=staging_id
+    )
+    leases, markers = _read_lock_directory(fs, paths["locks"])
+    if not leases or max(leases) != generation:
+        return False
+    if (
+        generation in markers["released"]
+        or generation in markers["revoked"]
+    ):
+        return False
+    try:
+        payload = read_json(fs, f"s3://{leases[generation]}")
+    except Exception:
+        return False
+    if not isinstance(payload, dict) or payload.get("token") != token:
+        return False
+    expires = _lock_expiry(payload)
+    return expires is not None and expires > datetime.now(timezone.utc)
+
+
+def _lock_decision_uri(lock_uri: str, generation: int) -> str:
+    return f"{lock_uri}/{generation:020d}.decision.json"
+
+
+def _seal_lock_decision(marker: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "outcome": "sealed",
+        "release_id": marker["release_id"],
+        "manifest_sha256": marker["manifest_sha256"],
+        "token": marker["lock_token"],
+    }
+
+
+def _commit_seal(fs, bucket, lock_uri, marker) -> None:
+    """Make the prepared seal visible by winning the lease decision."""
+    uri = _lock_decision_uri(lock_uri, marker["lock_generation"])
+    decision = _seal_lock_decision(marker)
+    try:
+        if _conditional_put_object(
+            fs, bucket, _object_key(uri, bucket), _json_bytes(decision)
+        ):
+            return
+    except Exception:
+        if read_json(fs, uri) != decision:
+            raise
+        return
+    if read_json(fs, uri) != decision:
+        raise ReleaseLockError(
+            f"Build lock for release {marker['release_id']} was lost while "
+            "writing the completion marker"
+        )
+
+
 def _write_sealed_marker(
     fs,
     *,
@@ -563,6 +663,9 @@ def _write_sealed_marker(
     prefix: Optional[str],
     dataset_id: str,
     release_id: str,
+    lock_generation: int,
+    lock_token: str,
+    staging_id: Optional[str] = None,
 ) -> tuple[Dict[str, Any], bool]:
     paths = release_paths(bucket, prefix, dataset_id, release_id)
     manifest_sha256 = _manifest_sha256(fs, paths)
@@ -578,16 +681,24 @@ def _write_sealed_marker(
             "current manifest"
         )
     payload = {
-        "seal_version": 1,
+        "seal_version": 2,
         "dataset": dataset_id,
         "release_id": release_id,
         "manifest_sha256": manifest_sha256,
         "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "lock_generation": lock_generation,
+        "lock_token": lock_token,
+        "staging_id": staging_id,
     }
-    if _conditional_put_object(
-        fs, bucket, _object_key(paths["sealed"], bucket), _json_bytes(payload)
-    ):
-        return payload, True
+    try:
+        if _conditional_put_object(
+            fs, bucket, _object_key(paths["sealed"], bucket), _json_bytes(payload)
+        ):
+            return payload, True
+    except Exception:
+        if read_json(fs, paths["sealed"]) != payload:
+            raise
+        return payload, False
     existing = read_json(fs, paths["sealed"])
     if (
         isinstance(existing, dict)
@@ -625,6 +736,17 @@ def read_sealed_marker(
         raise ReleaseIntegrityError(
             f"Seal marker release_id mismatch: {payload.get('release_id')!r}"
         )
+    if payload.get("seal_version") == 2:
+        generation = payload.get("lock_generation")
+        if not isinstance(generation, int) or not payload.get("lock_token"):
+            raise ReleaseIntegrityError(f"Invalid seal lease for release {release_id}")
+        lock_uri = release_paths(
+            bucket, prefix, dataset_id, release_id,
+            staging_id=payload.get("staging_id"),
+        )["locks"]
+        decision = read_json(fs, _lock_decision_uri(lock_uri, generation))
+        if decision != _seal_lock_decision(payload):
+            return None
     if not fs.exists(paths["manifest"].removeprefix("s3://")):
         raise ReleaseIntegrityError(
             f"Release {release_id} has a seal marker but no manifest"
@@ -647,6 +769,8 @@ def seal_release(
     release_id: str,
     build_token: Optional[str] = None,
     staging_id: Optional[str] = None,
+    lock_generation: Optional[int] = None,
+    lock_token: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Verify a complete build and write its completion marker last.
 
@@ -656,9 +780,62 @@ def seal_release(
     tree remains intact for a new final id.
     """
     release_id = validate_release_id(release_id)
+    if lock_generation is None:
+        with PublishLock(
+            fs, bucket=bucket, prefix=prefix, dataset_id=dataset_id,
+            release_id=release_id, staging_id=staging_id,
+        ) as lock:
+            return seal_release(
+                fs, bucket=bucket, prefix=prefix, dataset_id=dataset_id,
+                release_id=release_id, build_token=build_token,
+                staging_id=staging_id, lock_generation=lock.generation,
+                lock_token=lock.token,
+            )
+    if not lock_token:
+        raise ReleaseLockError("Sealing requires the build lease token")
+    decision_started = False
+
+    def _lock_ok() -> bool:
+        try:
+            return lock_generation_is_held(
+                fs,
+                bucket=bucket,
+                prefix=prefix,
+                dataset_id=dataset_id,
+                release_id=release_id,
+                staging_id=staging_id,
+                generation=lock_generation,
+                token=lock_token,
+            )
+        except Exception:
+            return False
+
+    def _finish_seal(marker):
+        nonlocal decision_started
+        if (
+            marker.get("lock_generation") != lock_generation
+            or marker.get("lock_token") != lock_token
+            or marker.get("staging_id") != staging_id
+            or not _lock_ok()
+        ):
+            raise ReleaseLockError(
+                f"Build lock for release {release_id} was lost while writing "
+                "the completion marker"
+            )
+        lock_uri = release_paths(
+            bucket, prefix, dataset_id, release_id, staging_id=staging_id
+        )["locks"]
+        decision_started = True
+        _commit_seal(fs, bucket, lock_uri, marker)
+
     final_paths = release_paths(bucket, prefix, dataset_id, release_id)
     existing_sealed = read_json(fs, final_paths["sealed"])
     if existing_sealed is not None:
+        if fs.exists(final_paths["failed"].removeprefix("s3://")):
+            raise ReleaseError(
+                f"release {release_id} was burned by an interrupted build; "
+                "publish a new release id"
+            )
         marker = read_sealed_marker(
             fs,
             bucket=bucket,
@@ -666,6 +843,10 @@ def seal_release(
             dataset_id=dataset_id,
             release_id=release_id,
         )
+        if marker is None:
+            raise ReleaseError(
+                f"release {release_id} has an unfinished seal; publish a new release id"
+            )
         return {
             "release_id": release_id,
             "sealed": True,
@@ -700,26 +881,36 @@ def seal_release(
                 dataset_id=dataset_id,
                 release_id=release_id,
             )
+            if not _lock_ok():
+                raise ReleaseLockError(
+                    f"Build lock for release {release_id} was lost during "
+                    "sealing; refusing to write the completion marker"
+                )
             payload, created = _write_sealed_marker(
                 fs,
                 bucket=bucket,
                 prefix=prefix,
                 dataset_id=dataset_id,
                 release_id=release_id,
+                lock_generation=lock_generation,
+                lock_token=lock_token,
             )
-        except Exception as exc:
+            _finish_seal(payload)
+        except BaseException as exc:
             # The sealed object may have been written even though the client
             # lost the response.  A valid marker means the release is sealed.
-            try:
-                marker = read_sealed_marker(
-                    fs,
-                    bucket=bucket,
-                    prefix=prefix,
-                    dataset_id=dataset_id,
-                    release_id=release_id,
-                )
-            except Exception:
-                marker = None
+            marker = None
+            if isinstance(exc, Exception):
+                try:
+                    marker = read_sealed_marker(
+                        fs,
+                        bucket=bucket,
+                        prefix=prefix,
+                        dataset_id=dataset_id,
+                        release_id=release_id,
+                    )
+                except Exception:
+                    marker = None
             if marker is not None:
                 return {
                     "release_id": release_id,
@@ -727,6 +918,10 @@ def seal_release(
                     "already_sealed": True,
                     "manifest_sha256": marker["manifest_sha256"],
                 }
+            if decision_started and not isinstance(exc, ReleaseLockError):
+                # A lost response can leave the decision committed. Never
+                # publish a conflicting failure marker for an unknown outcome.
+                raise
             try:
                 mark_release_failed(
                     fs,
@@ -778,6 +973,11 @@ def seal_release(
         # Staging remains resumable; no final id was consumed.
         raise
 
+    if not _lock_ok():
+        raise ReleaseLockError(
+            f"Staging build lock for {staging_id!r} was lost before the "
+            "final release id was reserved"
+        )
     if not build_token:
         build_token = uuid.uuid4().hex
     reserve_release(
@@ -817,24 +1017,35 @@ def seal_release(
             dataset_id=dataset_id,
             release_id=release_id,
         )
+        if not _lock_ok():
+            raise ReleaseLockError(
+                f"Staging build lock for {staging_id!r} was lost while "
+                "sealing the final release"
+            )
         payload, created = _write_sealed_marker(
             fs,
             bucket=bucket,
             prefix=prefix,
             dataset_id=dataset_id,
             release_id=release_id,
+            lock_generation=lock_generation,
+            lock_token=lock_token,
+            staging_id=staging_id,
         )
-    except Exception as exc:
-        try:
-            marker = read_sealed_marker(
-                fs,
-                bucket=bucket,
-                prefix=prefix,
-                dataset_id=dataset_id,
-                release_id=release_id,
-            )
-        except Exception:
-            marker = None
+        _finish_seal(payload)
+    except BaseException as exc:
+        marker = None
+        if isinstance(exc, Exception):
+            try:
+                marker = read_sealed_marker(
+                    fs,
+                    bucket=bucket,
+                    prefix=prefix,
+                    dataset_id=dataset_id,
+                    release_id=release_id,
+                )
+            except Exception:
+                marker = None
         if marker is not None:
             return {
                 "release_id": release_id,
@@ -843,6 +1054,8 @@ def seal_release(
                 "already_sealed": True,
                 "manifest_sha256": marker["manifest_sha256"],
             }
+        if decision_started and not isinstance(exc, ReleaseLockError):
+            raise
         try:
             mark_release_failed(
                 fs,
@@ -872,23 +1085,84 @@ def _write_current_cache(
     release_id: str,
     revision: int,
 ) -> None:
-    """Write the advisory current.json cache after an authoritative commit."""
-    write_json(
-        fs,
-        current_pointer_path(bucket, prefix, dataset_id),
-        {"release_id": release_id, "revision": revision},
-    )
-    # Another publisher may have committed a newer revision while our cache
-    # write was in flight.  Re-read the commit log and converge the cache.
-    latest_release, latest_revision = read_current_state(
-        fs, bucket, prefix, dataset_id
-    )
-    if latest_revision > revision:
-        write_json(
-            fs,
-            current_pointer_path(bucket, prefix, dataset_id),
-            {"release_id": latest_release, "revision": latest_revision},
+    """Advance the advisory cache without overwriting a newer revision."""
+    uri = current_pointer_path(bucket, prefix, dataset_id)
+    uses_s3 = _uses_s3_client(fs)
+    endpoint = str(getattr(fs, "endpoint_url", "") or "").lower()
+    if uses_s3 and "aliyuncs.com" in endpoint:
+        # The OSS create-only header cannot replace an existing cache by ETag.
+        # Leave the legacy pointer intact and use the authoritative commit log.
+        return
+    client = _make_s3_client(fs) if uses_s3 else None
+    target_release, target_revision = release_id, revision
+    while True:
+        payload = {"release_id": target_release, "revision": target_revision}
+        if client is None:
+            with _IN_MEMORY_CONDITIONAL_PUT_LOCK:
+                cached = read_json(fs, uri)
+                if _cached_revision(cached) < target_revision:
+                    write_json(fs, uri, payload)
+        elif not _advance_current_cache_s3(
+            client, bucket, _object_key(uri, bucket), payload
+        ):
+            continue
+        latest_release, latest_revision = read_current_state(
+            fs, bucket, prefix, dataset_id
         )
+        if latest_revision <= target_revision:
+            return
+        target_release, target_revision = (
+            latest_release,
+            latest_revision,
+        )
+
+
+def _cached_revision(payload: Any) -> int:
+    revision = payload.get("revision") if isinstance(payload, dict) else None
+    return revision if type(revision) is int else -1
+
+
+def _advance_current_cache_s3(client, bucket, key, payload) -> bool:
+    from botocore.exceptions import ClientError
+
+    try:
+        response = client.get_object(Bucket=bucket, Key=key)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code not in ("NoSuchKey", "404", "NotFound"):
+            raise
+        response = None
+
+    if response is None:
+        header, value = "If-None-Match", "*"
+    else:
+        with response["Body"] as body:
+            try:
+                cached = json.loads(body.read())
+            except (UnicodeDecodeError, ValueError):
+                cached = None
+        if _cached_revision(cached) >= payload["revision"]:
+            return True
+        header, value = "If-Match", response["ETag"]
+
+    def add_precondition(request, **_kwargs):
+        request.headers[header] = value
+
+    event = "before-sign.s3.PutObject"
+    client.meta.events.register(event, add_precondition)
+    try:
+        client.put_object(
+            Bucket=bucket, Key=key, Body=_json_bytes(payload),
+            ContentType="application/json",
+        )
+    except ClientError as exc:
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        if status in (409, 412):
+            return False
+        raise
+    finally:
+        client.meta.events.unregister(event, add_precondition)
+    return True
 
 
 def promote_release(
@@ -916,6 +1190,14 @@ def promote_release(
         raise ReleaseError(
             "expected_revision must be a non-negative integer"
         )
+    failed = read_json(
+        fs, release_paths(bucket, prefix, dataset_id, release_id)["failed"]
+    )
+    if failed is not None:
+        raise ReleaseError(
+            f"release {release_id} was burned by an interrupted build; "
+            "publish a new release id"
+        )
     sealed = read_sealed_marker(
         fs,
         bucket=bucket,
@@ -924,14 +1206,6 @@ def promote_release(
         release_id=release_id,
     )
     if sealed is None:
-        failed = read_json(
-            fs, release_paths(bucket, prefix, dataset_id, release_id)["failed"]
-        )
-        if failed is not None:
-            raise ReleaseError(
-                f"release {release_id} was burned by an interrupted build; "
-                "publish a new release id"
-            )
         raise ReleaseNotReadyError(
             f"release {release_id} is not sealed; run seal_release() before "
             "promote_release()"
@@ -1748,10 +2022,8 @@ class PublishLock:
 
     Each acquisition creates an immutable ``locks/<generation>.json`` lease
     with a create-only PUT.  Release and takeover never delete a lock object:
-    the owner writes a create-only ``.released`` marker and an administrator
-    writes a ``.revoked`` marker bound to the generation that was inspected.
-    A process that resumes after its lease was revoked therefore cannot delete
-    or affect a newer holder's generation.
+    release, revocation and sealing compete for one create-only decision per
+    generation. Release and revocation also retain their diagnostic markers.
     """
 
     def __init__(
@@ -1841,20 +2113,7 @@ class PublishLock:
         }
 
     def _lock_state(self) -> tuple[Dict[int, str], Dict[str, set[int]]]:
-        leases: Dict[int, str] = {}
-        markers: Dict[str, set[int]] = {"released": set(), "revoked": set()}
-        for path in _list_objects(self.fs, self.lock_uri):
-            name = path.rsplit("/", 1)[-1]
-            lease_match = _LOCK_LEASE_RE.match(name)
-            if lease_match:
-                leases[int(lease_match.group(1))] = path
-                continue
-            marker_match = _LOCK_MARKER_RE.match(name)
-            if marker_match:
-                markers[marker_match.group(2)].add(
-                    int(marker_match.group(1))
-                )
-        return leases, markers
+        return _read_lock_directory(self.fs, self.lock_uri)
 
     def _read_lease(self, path: str) -> Dict[str, Any]:
         try:
@@ -1869,16 +2128,7 @@ class PublishLock:
 
     @staticmethod
     def _expiry(payload: Dict[str, Any]) -> Optional[datetime]:
-        raw = payload.get("expires_at")
-        if not isinstance(raw, str):
-            return None
-        try:
-            value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except Exception:
-            return None
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+        return _lock_expiry(payload)
 
     def acquire(
         self, *, timeout: float = 0.0, force: bool = False
@@ -1972,8 +2222,7 @@ class PublishLock:
             f"s3://{leases[self.generation]}",
             payload,
         )
-        leases, _markers = self._lock_state()
-        if not leases or max(leases) != self.generation:
+        if not self.is_held():
             raise ReleaseLockError(
                 "Publish lock ownership changed while refreshing"
             )
@@ -1999,6 +2248,19 @@ class PublishLock:
         except Exception:
             return False
 
+    def _decide(self, generation: int, outcome: str, token: str) -> bool:
+        uri = _lock_decision_uri(self.lock_uri, generation)
+        payload = {"outcome": outcome, "token": token}
+        try:
+            return _conditional_put_object(
+                self.fs, self.bucket, _object_key(uri, self.bucket),
+                _json_bytes(payload),
+            )
+        except ReleaseError:
+            if read_json(self.fs, uri) != payload:
+                raise
+            return True
+
     def release(self) -> None:
         if not self._acquired:
             return
@@ -2013,6 +2275,8 @@ class PublishLock:
                 or generation in markers["revoked"]
                 or generation in markers["released"]
             ):
+                return
+            if not self._decide(generation, "released", self.token):
                 return
             marker_uri = self._marker_uri(generation, "released")
             if not self.fs.exists(marker_uri.removeprefix("s3://")):
@@ -2056,6 +2320,9 @@ class PublishLock:
             generation in markers["released"]
             or generation in markers["revoked"]
         ):
+            return
+        lease = self._read_lease(leases[generation])
+        if not self._decide(generation, "revoked", lease["token"]):
             return
         marker_uri = self._marker_uri(generation, "revoked")
         if self.fs.exists(marker_uri.removeprefix("s3://")):

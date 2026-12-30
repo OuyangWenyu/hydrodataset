@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import threading
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import s3fs
 import xarray as xr
 import zarr
+from botocore.exceptions import ClientError
 
 from hydrodataset.camels_fr import CamelsFr
 from hydrodataset.camels_us import CamelsUs
@@ -88,6 +92,14 @@ class _FailingWriter(_DirectWriter):
             self._release_zarr_name("attributes"), write=True
         )
         raise RuntimeError("writer interrupted after reservation")
+
+
+class _InterruptWriter(_DirectWriter):
+    def cache_attributes_to_zarr(self):
+        self._zarr_path_and_opts(
+            self._release_zarr_name("attributes"), write=True
+        )
+        raise KeyboardInterrupt
 
 
 def _state(fake_s3, dataset_id="direct_writer"):
@@ -203,6 +215,24 @@ def test_failed_final_writer_burns_release_id(fake_s3):
     assert _state(fake_s3) == ("rel-B", 1)
 
 
+def test_keyboard_interrupt_burns_reserved_final_release_id(fake_s3):
+    ds = _InterruptWriter("s3://bucket/", release="rel-A")
+    with pytest.raises(KeyboardInterrupt):
+        ds.cache_attributes_to_zarr()
+    assert fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+    )
+    assert "bucket/zarr/direct_writer/current.json" not in fake_s3.files
+
+    # Catching the interrupt must not let the same instance reuse its old
+    # reservation and rewrite the final component.
+    with pytest.raises(release.ReleaseError, match="burned"):
+        ds.cache_attributes_to_zarr()
+    fresh = _DirectWriter("s3://bucket/", release="rel-A")
+    with pytest.raises(release.ReleaseError, match="burned|reserved"):
+        fresh.cache_attributes_to_zarr()
+
+
 def test_staging_resume_keeps_current_and_can_seal_new_release(fake_s3):
     first = _DirectWriter("s3://bucket/", release="rel-A")
     first.cache_attributes_to_zarr()
@@ -287,6 +317,83 @@ def test_staging_seal_can_target_new_final_id_after_burn(fake_s3):
 
     rel_c.promote_release("rel-C", expected_revision=0)
     assert _state(fake_s3) == ("rel-C", 1)
+
+
+def test_staging_dependency_read_uses_same_staging_component(
+    fake_s3, monkeypatch
+):
+    ds = _DirectWriter("s3://bucket/", release="rel-B")
+    add_component(
+        fake_s3,
+        dataset_id="direct_writer",
+        release_id="rel-B",
+        kind="timeseries",
+        staging_id="build-1",
+    )
+    record_component(
+        fake_s3,
+        dataset_id="direct_writer",
+        release_id="rel-B",
+        kind="timeseries",
+        staging_id="build-1",
+    )
+    # A legacy flat store exists too; it must not shadow the staging build.
+    fake_s3.add(
+        "bucket/zarr/direct_timeseries.zarr/.zgroup", b"{}"
+    )
+    opened = []
+
+    def _open(out, opts):
+        opened.append(out)
+        if "/staging/build-1/" in out:
+            return "staging-timeseries"
+        return "legacy-timeseries"
+
+    monkeypatch.setattr(ds, "_open_zarr_pref_consolidated", _open)
+    with ds.staging_publication("build-1"):
+        ds._publishing_release = True
+        try:
+            result = ds._load_cloud_zarr_or_generate(
+                "direct_timeseries.zarr", "timeseries"
+            )
+        finally:
+            ds._publishing_release = False
+    assert result == "staging-timeseries"
+    assert opened == [
+        "s3://bucket/zarr/direct_writer/staging/build-1/timeseries.zarr"
+    ]
+
+
+def test_staging_dependency_missing_does_not_fall_back_to_legacy(
+    fake_s3, monkeypatch
+):
+    ds = _DirectWriter("s3://bucket/", release="rel-B")
+    add_component(
+        fake_s3, dataset_id="direct_writer", release_id="rel-B",
+        kind="timeseries", staging_id="build-1",
+    )
+    fake_s3.add("bucket/zarr/direct_timeseries.zarr/.zgroup", b"{}")
+    opened = []
+
+    def _open(out, opts):
+        opened.append(out)
+        if "/staging/build-1/" in out:
+            raise zarr.errors.GroupNotFoundError("store", "path")
+        return "legacy-timeseries"
+
+    monkeypatch.setattr(ds, "_open_zarr_pref_consolidated", _open)
+    with ds.staging_publication("build-1"):
+        ds._publishing_release = True
+        try:
+            with pytest.raises(
+                release.ReleaseNotReadyError, match="not available"
+            ):
+                ds._load_cloud_zarr_or_generate(
+                    "direct_timeseries.zarr", "timeseries"
+                )
+        finally:
+            ds._publishing_release = False
+    assert opened == []
 
 
 def test_sealed_release_can_be_promoted_by_another_process(fake_s3):
@@ -567,6 +674,109 @@ def test_current_cache_is_advisory_not_authoritative(fake_s3):
     assert _current_json(fake_s3) == {"release_id": "rel-C", "revision": 3}
 
 
+def test_current_cache_converges_after_three_interleaved_promotions(
+    fake_s3, monkeypatch
+):
+    for index, release_id in enumerate(("rel-A", "rel-B", "rel-C")):
+        build_release(
+            fake_s3,
+            dataset_id="direct_writer",
+            release_id=release_id,
+            build_token=f"token-{release_id}",
+            promote=True,
+            expected_revision=index,
+        )
+    assert _state(fake_s3) == ("rel-C", 3)
+    assert _current_json(fake_s3) == {"release_id": "rel-C", "revision": 3}
+
+    real_read_state = release.read_current_state
+    calls = {"count": 0}
+
+    def _stale_then_current(fs, bucket, prefix, dataset_id):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            # Simulate an earlier promotion observing revision 2 just before
+            # revision 3 appears, then writing its corrective cache value late.
+            return "rel-B", 2
+        return real_read_state(fs, bucket, prefix, dataset_id)
+
+    monkeypatch.setattr(
+        release, "read_current_state", _stale_then_current
+    )
+    release._write_current_cache(
+        fake_s3, "bucket", "", "direct_writer", "rel-A", 1
+    )
+    assert calls["count"] >= 2
+    assert _state(fake_s3) == ("rel-C", 3)
+    assert _current_json(fake_s3) == {"release_id": "rel-C", "revision": 3}
+
+
+def test_s3_cache_cas_never_overwrites_newer_revision(monkeypatch):
+    cached = {"release_id": "rel-A", "revision": 1}
+    etag = '"rev1"'
+    registered = {}
+    writes = []
+    event = "before-sign.s3.PutObject"
+
+    def get_object(**_):
+        return {"ETag": etag, "Body": io.BytesIO(json.dumps(cached).encode())}
+
+    def put_object(**_):
+        nonlocal cached, etag
+        request = SimpleNamespace(headers={})
+        registered[event](request)
+        writes.append(request.headers)
+        cached = {"release_id": "rel-C", "revision": 3}
+        etag = '"rev3"'
+        raise ClientError(
+            {"Error": {"Code": "PreconditionFailed"},
+             "ResponseMetadata": {"HTTPStatusCode": 412}},
+            "PutObject",
+        )
+
+    client = SimpleNamespace(
+        get_object=get_object,
+        put_object=put_object,
+        meta=SimpleNamespace(events=SimpleNamespace(
+            register=lambda name, handler: registered.update({name: handler}),
+            unregister=lambda name, handler: registered.pop(name),
+        )),
+    )
+    fs = SimpleNamespace(endpoint_url=None)
+    monkeypatch.setattr(release, "_uses_s3_client", lambda fs: True)
+    monkeypatch.setattr(release, "_make_s3_client", lambda fs: client)
+    monkeypatch.setattr(release, "read_current_state", lambda *args: ("rel-C", 3))
+    release._write_current_cache(fs, "bucket", "", "direct_writer", "rel-B", 2)
+    assert writes == [{"If-Match": '"rev1"'}]
+    assert cached == {"release_id": "rel-C", "revision": 3}
+    assert registered == {}
+
+
+def test_oss_promotion_keeps_legacy_cache_and_uses_commit_log(fake_s3, monkeypatch):
+    build_release(
+        fake_s3, dataset_id="direct_writer", release_id="rel-A",
+        build_token="token",
+    )
+    uri = release.current_pointer_path("bucket", "", "direct_writer")
+    release.write_json(fake_s3, uri, {"release_id": "legacy"})
+    fake_s3.endpoint_url = "https://oss-cn-beijing.aliyuncs.com"
+    real_put = release._conditional_put_object
+
+    def update_as_fake(fs, bucket, key, data):
+        with monkeypatch.context() as patch:
+            patch.setattr(release, "_uses_s3_client", lambda fs: False)
+            return real_put(fs, bucket, key, data)
+
+    monkeypatch.setattr(release, "_uses_s3_client", lambda fs: True)
+    monkeypatch.setattr(release, "_conditional_put_object", update_as_fake)
+    assert release.promote_release(
+        fake_s3, bucket="bucket", prefix="", dataset_id="direct_writer",
+        release_id="rel-A", expected_revision=0,
+    )["promoted"]
+    assert _state(fake_s3) == ("rel-A", 1)
+    assert release.read_json(fake_s3, uri) == {"release_id": "legacy"}
+
+
 def test_reserve_release_and_current_revision_public_api(fake_s3):
     ds = _DirectWriter("s3://bucket/", release="rel-A")
     assert ds.current_revision == 0
@@ -813,6 +1023,214 @@ def test_old_lock_holder_cannot_seal_or_mutate_pointer_after_takeover(fake_s3):
         "bucket/zarr/direct_writer/releases/rel-A/sealed.json"
     )
     assert "bucket/zarr/direct_writer/current.json" not in fake_s3.files
+
+
+def test_seal_rechecks_lock_after_verification(fake_s3, monkeypatch):
+    ds = _DirectWriter("s3://bucket/", release="rel-A")
+    ds.cache_attributes_to_zarr()
+    ds.cache_timeseries_to_zarr()
+    real_verify = release.verify_release_integrity
+    admin = release.PublishLock(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="direct_writer",
+        release_id="rel-A",
+    )
+    new_holder = release.PublishLock(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="direct_writer",
+        release_id="rel-A",
+    )
+    lost = {"done": False}
+
+    def _verify_then_revoke(*args, **kwargs):
+        result = real_verify(*args, **kwargs)
+        if not lost["done"]:
+            lost["done"] = True
+            admin.force_unlock()
+            new_holder.acquire()
+        return result
+
+    monkeypatch.setattr(
+        release, "verify_release_integrity", _verify_then_revoke
+    )
+    try:
+        with ds.publish_lock():
+            with pytest.raises(
+                release.ReleaseLockError, match="lost during sealing"
+            ):
+                ds.seal_release()
+    finally:
+        new_holder.release()
+    assert not fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/sealed.json"
+    )
+    assert fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+    )
+    assert _state(fake_s3) == (None, 0)
+    monkeypatch.setattr(
+        release, "verify_release_integrity", real_verify
+    )
+    with pytest.raises(release.ReleaseError, match="burned"):
+        ds.promote_release(expected_revision=0)
+
+
+def test_seal_post_write_lock_loss_marks_failed(fake_s3, monkeypatch):
+    ds = _DirectWriter("s3://bucket/", release="rel-A")
+    ds.cache_attributes_to_zarr()
+    ds.cache_timeseries_to_zarr()
+    real_put = release._conditional_put_object
+    promoter = _DirectWriter("s3://bucket/", release="rel-A")
+    admin = release.PublishLock(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="direct_writer",
+        release_id="rel-A",
+    )
+    new_holder = release.PublishLock(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="direct_writer",
+        release_id="rel-A",
+    )
+    lost = {"done": False}
+
+    def revoke_before_seal_decision(fs, bucket, key, data):
+        if (
+            not lost["done"]
+            and key.endswith(".decision.json")
+            and json.loads(data)["outcome"] == "sealed"
+        ):
+            lost["done"] = True
+            admin.force_unlock()
+            new_holder.acquire()
+            with pytest.raises(release.ReleaseNotReadyError, match="not sealed"):
+                promoter.promote_release(expected_revision=0)
+        return real_put(fs, bucket, key, data)
+
+    monkeypatch.setattr(
+        release, "_conditional_put_object", revoke_before_seal_decision
+    )
+    try:
+        with pytest.raises(
+            release.ReleaseLockError, match="lost while writing"
+        ):
+            ds.seal_release()
+    finally:
+        new_holder.release()
+    assert fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/sealed.json"
+    )
+    assert fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+    )
+    assert _state(fake_s3) == (None, 0)
+    monkeypatch.setattr(release, "_conditional_put_object", real_put)
+    fresh = _DirectWriter("s3://bucket/", release="rel-A")
+    with pytest.raises(release.ReleaseError, match="burned"):
+        fresh.seal_release()
+    with pytest.raises(release.ReleaseError, match="burned"):
+        ds.promote_release(expected_revision=0)
+
+
+@pytest.mark.parametrize("outer_lock", [False, True])
+def test_same_instance_retries_after_lost_seal_decision_response(
+    fake_s3, monkeypatch, outer_lock,
+):
+    ds = _DirectWriter("s3://bucket/", release="rel-A")
+    ds.cache_attributes_to_zarr()
+    ds.cache_timeseries_to_zarr()
+    original_put = release._conditional_put_object
+    original_read = release.read_json
+    lost_decision = None
+
+    def put_then_lose_response(fs, bucket, key, data):
+        nonlocal lost_decision
+        created = original_put(fs, bucket, key, data)
+        if (
+            created and key.endswith(".decision.json")
+            and json.loads(data)["outcome"] == "sealed"
+        ):
+            lost_decision = f"s3://{bucket}/{key}"
+            raise release.ReleaseError("lost seal decision response")
+        return created
+
+    def read_with_outage(fs, uri):
+        if uri == lost_decision:
+            raise OSError("seal decision read unavailable")
+        return original_read(fs, uri)
+
+    with ds.publish_lock() if outer_lock else nullcontext():
+        with monkeypatch.context() as outage:
+            outage.setattr(release, "_conditional_put_object", put_then_lose_response)
+            outage.setattr(release, "read_json", read_with_outage)
+            with pytest.raises(OSError, match="seal decision read unavailable"):
+                ds.seal_release()
+        before_retry = dict(fake_s3.files)
+        result = ds.seal_release()
+        assert result["sealed"] and result["already_sealed"]
+        assert fake_s3.files == before_retry
+        assert not fake_s3.exists(
+            "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+        )
+    assert ds.promote_release(expected_revision=0)["promoted"]
+
+
+def test_seal_decision_wins_against_later_revocation(fake_s3, monkeypatch):
+    ds = _DirectWriter("s3://bucket/", release="rel-A")
+    ds.cache_attributes_to_zarr()
+    ds.cache_timeseries_to_zarr()
+    other = _DirectWriter("s3://bucket/", release="rel-A")
+    real_put = release._conditional_put_object
+
+    def put_then_revoke(fs, bucket, key, data):
+        created = real_put(fs, bucket, key, data)
+        if (
+            created and key.endswith(".decision.json")
+            and json.loads(data)["outcome"] == "sealed"
+        ):
+            other.force_unlock_release("rel-A")
+            assert other.promote_release(expected_revision=0)["promoted"]
+        return created
+
+    monkeypatch.setattr(release, "_conditional_put_object", put_then_revoke)
+    assert ds.seal_release()["sealed"]
+    assert _state(fake_s3) == ("rel-A", 1)
+    assert not fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+    )
+
+
+def test_keyboard_interrupt_during_seal_burns_final_id(
+    fake_s3, monkeypatch
+):
+    ds = _DirectWriter("s3://bucket/", release="rel-A")
+    ds.cache_attributes_to_zarr()
+    ds.cache_timeseries_to_zarr()
+
+    def _interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        release, "verify_release_integrity", _interrupt
+    )
+    with pytest.raises(KeyboardInterrupt):
+        ds.seal_release()
+    with pytest.raises(release.ReleaseError, match="already failed to seal"):
+        ds.seal_release()
+    assert fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/failed.json"
+    )
+    assert not fake_s3.exists(
+        "bucket/zarr/direct_writer/releases/rel-A/sealed.json"
+    )
+    assert _state(fake_s3) == (None, 0)
 
 
 def test_force_unlock_release_only_revokes_the_specified_lock(fake_s3):

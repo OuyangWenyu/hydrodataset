@@ -117,6 +117,12 @@
     promoted. `verify_release()` additionally validates `sealed.json` when a
     release has one; legacy releases without a seal marker remain verifiable
     and readable.
+-   Sealing and revocation compete for one create-only lease decision. A seal
+    record becomes eligible for promotion when the seal decision wins.
+    `KeyboardInterrupt` and `SystemExit` during final component writes burn
+    the reserved id. Staging reads require a completed component in the same
+    staging manifest. The `current.json` cache uses conditional replacement
+    on AWS S3 and MinIO and is left unchanged on Alibaba Cloud OSS endpoints.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.
     LamaH-CE station topology re-resolves its target after lazy publication

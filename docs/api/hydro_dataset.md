@@ -53,9 +53,9 @@ Cloud Zarr subclasses set `_use_release_versioning = True` and forward
 
 - writers acquire the generation-based build lock, reserve the final release
   id when needed and record `manifest.json`, `basins.json` and checksums;
-- `seal_release()` verifies the complete build and writes `sealed.json` last;
-  `promote_release(release_id, expected_revision=...)` is the only writer of
-  `current.json` and appends an immutable commit with create-only CAS;
+- `seal_release()` verifies the complete build and commits the seal through
+  its generation's lease decision. `promote_release(release_id,
+  expected_revision=...)` appends an immutable commit with create-only CAS;
 - `current_revision` reports the authoritative pointer revision, while
   `staging_publication(id)` builds in a resumable staging tree;
 - station listings prefer the selected release's Zarr coordinate;
