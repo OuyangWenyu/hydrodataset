@@ -73,7 +73,11 @@ def test_camels_us_zarr_pressure_converted(daymet, tmp_path, monkeypatch):
         / "flow_timeseries"
         / "daymet"
     ).mkdir(parents=True)
-    ds = CamelsUs("s3://" + tmp_path.as_posix(), cache_path=tmp_path)
+    ds = CamelsUs("s3://test-bucket/local-copy", cache_path=tmp_path)
+    # The test exercises the cloud writer against a local fsspec filesystem.
+    # Use an absolute local path as the data source so it is portable to POSIX
+    # (where "s3://" + "/tmp/..." would have an empty bucket).
+    ds.data_source_dir = tmp_path
     fs = fsspec.filesystem("file", skip_instance_cache=True)
     ls = fs.ls
     monkeypatch.setattr(fs, "ls", lambda path: ls(path, detail=False))
