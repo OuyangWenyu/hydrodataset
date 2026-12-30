@@ -4,11 +4,15 @@ from hydrodataset import StandardVariable as SV
 from hydrodataset.bull import BULL
 from hydrodataset.camels_de import CamelsDe
 from hydrodataset.camels_dk import CamelsDk
+from hydrodataset.camels_fi import CamelsFi
+from hydrodataset.camels_fr import CamelsFr
 from hydrodataset.camels_se import CamelsSe
 from hydrodataset.camels_us import CamelsUs
+from hydrodataset.camelsh import Camelsh
 from hydrodataset.caravan_dk import CaravanDK
 from hydrodataset.estreams import Estreams
 from hydrodataset.grdc_caravan import GrdcCaravan
+from hydrodataset.hysets import Hysets
 from hydrodataset.lamah_ce import LamahCe
 
 
@@ -40,12 +44,41 @@ def test_caravan_pressure_and_swe_units():
         assert _source(GrdcCaravan, std_var)["unit"] == "mm"
 
 
-def test_camels_us_vapor_pressure_is_pa_and_swe_is_mm():
+def test_camels_us_vapor_pressure_is_hpa_and_swe_is_mm():
     assert _source(CamelsUs, SV.VAPOR_PRESSURE) == {
         "specific_name": "vp_hpa",
-        "unit": "Pa",
+        "unit": "hPa",
     }
     assert _source(CamelsUs, SV.SNOW_WATER_EQUIVALENT)["unit"] == "mm"
+
+
+def test_hysets_pressure_is_converted_to_hpa():
+    assert _source(Hysets, SV.SURFACE_PRESSURE) == {
+        "specific_name": "airpres_hpa",
+        "unit": "hPa",
+    }
+    assert Hysets._DYN_FACTORS["surface_pressure"] == 0.01
+
+
+def test_camels_fr_streamflow_is_cms():
+    assert _source(CamelsFr, SV.STREAMFLOW) == {
+        "specific_name": "q_cms_obs",
+        "unit": "m^3/s",
+    }
+
+
+def test_camels_fi_snow_depth_is_m():
+    assert _source(CamelsFi, SV.SNOW_DEPTH) == {
+        "specific_name": "snowdepth_m",
+        "unit": "m",
+    }
+
+
+def test_camelsh_pet_is_mm_per_hour():
+    assert _source(Camelsh, SV.POTENTIAL_EVAPOTRANSPIRATION) == {
+        "specific_name": "pet_mm",
+        "unit": "mm/h",
+    }
 
 
 def test_camels_de_water_level_is_cm():

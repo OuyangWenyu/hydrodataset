@@ -643,6 +643,7 @@ def open_dataset(
     *,
     source: Optional[Source] = None,
     ctx: Optional[ResolverContext] = None,
+    uri: Optional[str] = None,
     **reader_kwargs: Any,
 ):
     """Resolve a dataset id and return an instantiated reader object.
@@ -667,6 +668,11 @@ def open_dataset(
     **reader_kwargs
         Extra keyword arguments forwarded verbatim to the reader constructor
         (e.g. ``time_unit=["1D"]`` for ``SelfMadeHydroDataset``).
+    uri : str, optional
+        Explicit dataset root URI/path.  When supplied, resolver path
+        resolution is skipped and this value is passed to the reader
+        constructor.  For ``source="cloud"`` it must be an ``s3://`` URI; this
+        is the supported way to bind a reader to an isolated bucket/prefix.
 
     Returns
     -------
@@ -720,5 +726,17 @@ def open_dataset(
     resolve_ctx = (
         ctx if ctx.registry is not None else dataclasses.replace(ctx, registry=reg)
     )
-    uri = resolve_data_path(dataset_id, source=source, ctx=resolve_ctx)
-    return cls(uri=uri, **reader_kwargs)
+    if uri is None:
+        resolved_uri = resolve_data_path(dataset_id, source=source, ctx=resolve_ctx)
+    else:
+        resolved_uri = str(uri)
+        if source == "cloud" and not resolved_uri.startswith("s3://"):
+            raise DatasetResolutionError(
+                "source='cloud' requires an s3:// uri; got "
+                f"{resolved_uri!r}"
+            )
+        if source == "local" and resolved_uri.startswith("s3://"):
+            raise DatasetResolutionError(
+                "source='local' cannot use an s3:// uri"
+            )
+    return cls(uri=resolved_uri, **reader_kwargs)

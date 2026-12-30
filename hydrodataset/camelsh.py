@@ -132,7 +132,7 @@ class Camelsh(HydroDataset):
         ids = static.index.tolist()
         n = len(ids)
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
 
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
@@ -191,10 +191,10 @@ class Camelsh(HydroDataset):
                 "nldas": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
-        # unit in aquafetch is mm/day.in paper is kg/m^2
+        # NLDAS PotEvap is hourly kg/m^2, numerically equivalent to mm/hour.
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "nldas",
-            "sources": {"nldas": {"specific_name": "pet_mm", "unit": "kg/m^2"}},
+            "sources": {"nldas": {"specific_name": "pet_mm", "unit": "mm/h"}},
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "nldas",
@@ -305,7 +305,7 @@ class Camelsh(HydroDataset):
         times_ns = times.asi8
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = 24 * 365 * 2  # 2-year hourly chunk (~1 GiB with chunk_b=1200)
         chunk_b = min(batch_size, n)
 

@@ -36,6 +36,12 @@ class CamelsFr(HydroDataset):
         "tsd_temp_min":      "airtemp_c_min",
         "tsd_temp_max":      "airtemp_c_max",
     }
+    # Raw-column conversions applied by both the local cache and Zarr writer.
+    _RAW_FACTORS = {
+        "tsd_q_l": 0.001,          # L/s -> m3/s
+        "tsd_rad_ssi": 1e4 / 86400.0,  # J/cm2/day -> W/m2
+        "tsd_rad_dli": 1e4 / 86400.0,  # J/cm2/day -> W/m2
+    }
     # Only one-row-per-station files (654 rows, sta_code_h3 index). AquaFetch
     # skips the long-format soil/topography quantile files (thousands of rows).
     _ATTR_FILES = [
@@ -93,6 +99,24 @@ class CamelsFr(HydroDataset):
         )
         return np.array(ids)
 
+    def cache_timeseries_xrdataset(self):
+        """Build the local cache and convert CAMELS-FR L/s streamflow to m3/s.
+
+        aqua-fetch maps the raw ``tsd_q_l`` column to ``q_cms_obs`` but does
+        not convert it.  Keep the cache value/unit consistent with the
+        variable name and the Zarr writer.
+        """
+        super().cache_timeseries_xrdataset()
+        cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
+        if not cache_file.exists():
+            return
+        ds = xr.open_dataset(cache_file).load()
+        ds.close()
+        if "q_cms_obs" in ds:
+            ds["q_cms_obs"] = ds["q_cms_obs"] * self._RAW_FACTORS["tsd_q_l"]
+            ds["q_cms_obs"].attrs["units"] = "m^3/s"
+        ds.to_netcdf(cache_file)
+
     def cache_attributes_to_zarr(self) -> None:
         import zarr
         fs = self._make_s3fs()
@@ -135,7 +159,7 @@ class CamelsFr(HydroDataset):
             static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         n = len(stations)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
@@ -174,14 +198,15 @@ class CamelsFr(HydroDataset):
                 for raw_col, zarr_vn in self._COL_MAP.items():
                     if raw_col in df.columns:
                         vals = pd.to_numeric(df[raw_col], errors="coerce").values
-                        if raw_col in ("tsd_rad_ssi", "tsd_rad_dli"):
-                            vals = vals * (1e4 / 86400.0)  # J/cm2/day -> W/m2
+                        factor = self._RAW_FACTORS.get(raw_col)
+                        if factor is not None:
+                            vals = vals * factor
                         data[zarr_vn][i] = vals
             except Exception as e:
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(min(n, 100), min(nt, 365)), dtype="float64")
@@ -295,7 +320,7 @@ class CamelsFr(HydroDataset):
         StandardVariable.STREAMFLOW: {
             "default_source": "hydroportail",
             "sources": {
-                "hydroportail": {"specific_name": "q_cms_obs", "unit": "L/s"},
+                "hydroportail": {"specific_name": "q_cms_obs", "unit": "m^3/s"},
                 "camelsfr": {"specific_name": "q_mm_obs", "unit": "mm/day"},
             },
         },

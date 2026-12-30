@@ -10,6 +10,15 @@
     parameter instead.
 -   The `hydro_setting.yml` config key `local_data_path` has been replaced by
     `storage.local.root` (and optionally `storage.s3.*` for cloud access).
+-   Read methods now raise `StationNotFoundError` instead of silently skipping
+    missing stations. `VariableNotFoundError`, `DatasetPermissionError` and
+    `DatasetNotReadyError` complete the read-error taxonomy.
+-   An explicit CAMELS-US `release` is now a strict read: missing stores raise
+    `ReleaseNotReadyError` even when `read_only=True` is omitted. Explicit
+    `attributes_uri` / `timeseries_uri` cannot be combined with `release`.
+-   Legacy flat Zarr paths now include the bound `storage.s3.prefix` (or the
+    prefix parsed from the instance URI), i.e.
+    `s3://<bucket>/<prefix>/zarr/...`.
 
 **New Features**:
 
@@ -33,9 +42,33 @@
     station ids from the Zarr coordinate and never generates, deletes or
     overwrites data. The manifest records upstream/schema/hydrodataset/
     aqua-fetch versions, git state and timestamps.
+-   Instance-level cloud binding: `open_dataset(..., uri="s3://bucket/prefix")`
+    binds the release layout to that root, `storage_options` can override
+    bucket/prefix and now forwards all connection options to both s3fs and
+    Zarr, and `attributes_uri` / `timeseries_uri` bind exact read-only stores.
+-   Release manifests now include `variables` (units, dimensions, standard
+    names, sources, missing counts and actual Zarr fill values), `basins.json`
+    SHA-256 checksums, `time_axis`, `basin_count`, `git_source`, and can record
+    provenance from `HYDRODATASET_GIT_COMMIT` or `_build_info.json`.
+-   Release manifests now include `checksum.components` with full
+    `sha256-tree-v1` checksums over every Zarr object. Object-level sidecars
+    are written as `checksums.<kind>.json`, and `ds.verify_release()` verifies
+    trees, sidecars, `basins.json` and manifest fields, raising
+    `ReleaseIntegrityError` on mismatch.
+-   Published release components are protected against overwrite; re-running
+    `cache_*_to_zarr()` on an existing component raises `ReleaseError`.
+-   CAMELS-US publication uses a lease-based distributed lock at
+    `releases/<id>/publish.lock.json`, created with an atomic conditional PUT
+    (S3/MinIO `If-None-Match`, Aliyun OSS `x-oss-forbid-overwrite`).
+    `ds.publish_lock(...)`, `cache_*_to_zarr()` auto-locking and
+    `force_unlock_release()` are available for multi-step publication and
+    stale-lock recovery.
 
 **Improvements**:
 
+-   `read_only=True` is enforced by every `cache_*_to_zarr()` writer via
+    `write=True` path resolution; CamelsUs checks the release target before
+    reading raw S3 objects and uses create-only Zarr opens (`mode="w-"`).
 -   `resolve_data_path` refactored into focused private helpers
     (`_load_registry`, `_lookup_relative_path`, `_resolve_local`,
     `_resolve_cloud`) for better readability and testability.
@@ -76,8 +109,8 @@
     - EStreams exposes surface pressure as `sp_mean`; HYSETS, EStreams and
       CAMELSH no longer reference stale radiation names in cloud Zarr.
     - CAMELS-PE attributes store missing object values as empty strings, not
-      the literal `"nan"`; CAMELS-US vapor pressure is labelled `Pa`, SWE is
-      labelled `mm`, and its unimplemented `maurer`/`nldas` sources were
+      the literal `"nan"`; CAMELS-US vapor pressure is converted from Pa to
+      hPa, SWE is labelled `mm`, and its unimplemented `maurer`/`nldas` sources were
       removed.
     - CAMELSH cloud attributes are restricted to the 5767 hourly stations,
       its hourly time axis includes the last 23 hours of 2024-12-31, and its
@@ -86,6 +119,13 @@
 -   Resumable cloud time-series writers now add arrays missing from an older
     Zarr store and reset `_progress`, instead of silently leaving the new
     variables absent when using append mode.
+-   Fixed the remaining name/unit mismatches found in the unit audit:
+    CAMELS-US `vp_hpa` converts Daymet Pa -> hPa in the local, legacy and Zarr
+    paths; HYSETS `airpres_hpa` converts source Pa -> hPa in local caches and
+    the Zarr writer; CAMELS-FR `q_cms_obs` converts HydroPortail L/s -> m^3/s;
+    CAMELS-FI `snowdepth_m` now declares `m` (values were already converted);
+    CAMELSH `pet_mm` now declares `mm/h` (NLDAS hourly kg/m^2 is numerically
+    equivalent to mm/h). Corresponding local caches were updated/relabelled.
 -   `CamelsNz` now defaults to the daily time step (`timestep="D"`); pass
     `timestep="H"` explicitly for hourly data. Cache filenames include the
     time step (`camels_nz_v5_d_*` / `camels_nz_v5_h_*`).

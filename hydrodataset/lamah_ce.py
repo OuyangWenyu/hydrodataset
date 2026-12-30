@@ -263,7 +263,7 @@ class LamahCe(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -339,7 +339,7 @@ class LamahCe(HydroDataset):
                     data[vn][i] = pd.to_numeric(df[vn], errors="coerce").values
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in cleaned_var_lst:
@@ -546,7 +546,7 @@ class LamahCe(HydroDataset):
         df = self._prep_stream_df(df)
 
         zarr_name = self._stations_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = df.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)

@@ -116,7 +116,7 @@ class CamelsCh(HydroDataset):
         })
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -159,7 +159,7 @@ class CamelsCh(HydroDataset):
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(min(n, 100), min(nt, 365)), dtype="float64")

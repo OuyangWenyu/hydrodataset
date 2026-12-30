@@ -94,7 +94,7 @@ class CamelsCl(HydroDataset):
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -140,7 +140,7 @@ class CamelsCl(HydroDataset):
 
         print(f"Writing zarr: {n} stations x {nt} days x {len(var_dfs)} vars")
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
 
         for zarr_vn, df in var_dfs.items():

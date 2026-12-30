@@ -40,6 +40,12 @@ from hydrodataset.exceptions import (
     StationNotFoundError,
     VariableNotFoundError,
 )
+from hydrodataset.configs.release import (
+    ReleaseError,
+    ReleaseIntegrityError,
+    ReleaseLockError,
+    ReleaseNotReadyError,
+)
 
 # Legacy constants consumed by the older camels.py / multi_datasets.py modules.
 # They are NOT the authoritative dataset list — use READER_ALIASES /

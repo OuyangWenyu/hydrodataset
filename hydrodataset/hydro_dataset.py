@@ -10,14 +10,19 @@ Copyright (c) 2021-2022 Wenyu Ouyang. All rights reserved.
 
 import os
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Dict
 from tqdm import tqdm
 import xarray as xr
 import pandas as pd
 import numpy as np
 
 from hydrodataset.configs.release import (
+    PublishLock,
     ReleaseError,
+    ReleaseIntegrityError,
+    ReleaseLockError,
     ReleaseNotFoundError,
     ReleaseNotReadyError,
     ZARR_SCHEMA_VERSION,
@@ -27,6 +32,7 @@ from hydrodataset.configs.release import (
     release_paths,
     update_release_metadata,
     validate_release_id,
+    verify_release_integrity,
 )
 from hydrodataset.exceptions import (
     DatasetNotReadyError,
@@ -35,10 +41,31 @@ from hydrodataset.exceptions import (
     StationNotFoundError,
     VariableNotFoundError,
     as_permission_error,
+    is_permission_error,
 )
 
 # ROOT_DIR and CACHE_DIR globals removed — data_path must be absolute.
 # Use hydrodataset.configs.data_resolver.resolve_data_path() to resolve dataset ids.
+
+
+def _parse_s3_binding(uri: str) -> tuple[str, str]:
+    """Split an S3 URI into ``(bucket, prefix)`` for instance binding.
+
+    The URI path is treated as the storage root/prefix; no attempt is made to
+    strip a dataset name.  Invalid bucket names or traversal segments are
+    rejected rather than silently falling back to global configuration.
+    """
+    raw = str(uri).removeprefix("s3://")
+    if not raw or raw.startswith("/"):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    if any(ch in raw for ch in ("?", "#", "\\")):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    bucket, _, prefix = raw.partition("/")
+    prefix = prefix.strip("/")
+    segments = [segment for segment in prefix.split("/") if segment]
+    if not bucket or any(segment in (".", "..") for segment in segments):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    return bucket, "/".join(segments)
 
 
 class StandardVariable:
@@ -168,6 +195,8 @@ class HydroDataset(ABC):
         release=None,
         read_only=False,
         storage_options=None,
+        attributes_uri=None,
+        timeseries_uri=None,
     ):
         from pathlib import PurePosixPath
 
@@ -175,6 +204,13 @@ class HydroDataset(ABC):
         if uri_str.startswith("s3://"):
             # S3 URI — skip local path validation
             self.data_source_dir = uri_str
+            if getattr(self.__class__, "_use_release_versioning", False):
+                self._bound_bucket, self._bound_prefix = _parse_s3_binding(
+                    uri_str
+                )
+            else:
+                self._bound_bucket = None
+                self._bound_prefix = None
         else:
             data_path = Path(uri_str)
             # Accept both POSIX (/data/hydro) and Windows (C:\data\hydro) absolute forms
@@ -191,6 +227,8 @@ class HydroDataset(ABC):
             self.data_source_dir = data_path
             if not self.data_source_dir.is_dir():
                 self.data_source_dir.mkdir(parents=True)
+            self._bound_bucket = None
+            self._bound_prefix = None
         if cache_path is None:
             from hydrodataset.configs.settings import get_cache_dir
 
@@ -200,12 +238,39 @@ class HydroDataset(ABC):
         if not self.cache_dir.is_dir():
             self.cache_dir.mkdir(parents=True)
         self.release = validate_release_id(release) if release is not None else None
-        self.read_only = bool(read_only)
+        if (attributes_uri is None) != (timeseries_uri is None):
+            raise ValueError(
+                "attributes_uri and timeseries_uri must be provided together"
+            )
+        if attributes_uri is not None and not self._is_cloud():
+            raise ValueError(
+                "explicit attributes_uri/timeseries_uri require an s3:// uri"
+            )
+        if attributes_uri is not None and self.release is not None:
+            raise ValueError(
+                "attributes_uri/timeseries_uri cannot be combined with "
+                "release; bind the release path explicitly or use the "
+                "standard release layout"
+            )
+        for label, value in (
+            ("attributes_uri", attributes_uri),
+            ("timeseries_uri", timeseries_uri),
+        ):
+            if isinstance(value, str) and not value.startswith("s3://"):
+                raise ValueError(
+                    f"{label} must be an s3:// URI or a zarr store object"
+                )
+        self._attributes_uri = attributes_uri
+        self._timeseries_uri = timeseries_uri
+        # Explicitly bound component locations are read-only sources: never
+        # allow cache_*_to_zarr to overwrite a caller-provided store.
+        self.read_only = bool(read_only or attributes_uri is not None)
         # Optional S3 connection settings for repositories other than the
         # default one.  The bucket/prefix keys select the repository; the
         # remaining keys are passed to s3fs/zarr.
         self._storage_options = dict(storage_options) if storage_options else None
         self._active_release_id = None
+        self._held_publish_lock = None
 
         # Merge static variable definitions
         self._static_variable_definitions = self._base_static_definitions.copy()
@@ -645,6 +710,16 @@ class HydroDataset(ABC):
         cfg = get_s3_config()
         bucket = cfg.get("bucket")
         prefix = cfg.get("prefix") or ""
+        # For release-aware readers the instance URI itself binds the storage
+        # root.  This is what lets CamelsUs("s3://other-bucket/prefix") point
+        # at an isolated repository instead of silently using the global
+        # settings bucket.  Legacy readers keep the historical config-based
+        # root because their URI includes dataset-specific subpaths.
+        bound_bucket = getattr(self, "_bound_bucket", None)
+        bound_prefix = getattr(self, "_bound_prefix", None)
+        if bound_bucket is not None:
+            bucket = bound_bucket
+            prefix = bound_prefix or ""
         opts = {
             "key": cfg.get("access_key_id"),
             "secret": cfg.get("secret_access_key"),
@@ -663,6 +738,8 @@ class HydroDataset(ABC):
                     if k not in ("bucket", "prefix")
                 }
             )
+        if not bucket:
+            raise ReleaseError("S3 bucket is required for cloud reads")
         return bucket, prefix, opts
 
     def _make_s3fs(self):
@@ -670,14 +747,7 @@ class HydroDataset(ABC):
         import s3fs
 
         _bucket, _prefix, opts = self._zarr_storage_config()
-        return s3fs.S3FileSystem(
-            key=opts.get("key"),
-            secret=opts.get("secret"),
-            endpoint_url=opts.get("endpoint_url"),
-            config_kwargs=opts.get(
-                "config_kwargs", {"s3": {"addressing_style": "virtual"}}
-            ),
-        )
+        return s3fs.S3FileSystem(**opts)
 
     def _release_dataset_id(self) -> str:
         """Canonical dataset id for the release layout (e.g. ``camels_us``)."""
@@ -732,23 +802,51 @@ class HydroDataset(ABC):
         the legacy ``zarr/<cache-name>.zarr`` location.
         """
         bucket, prefix, opts = self._zarr_storage_config()
-        legacy = f"s3://{bucket}/zarr/{zarr_name}"
-        if not (self._is_cloud() and self._use_release_versioning):
-            return legacy, opts, None, None, False
-        if write and self.read_only:
-            raise PermissionError("read-only dataset instances cannot write Zarr")
+        prefix = str(prefix or "").strip("/")
+        prefix_root = f"{prefix}/" if prefix else ""
+        legacy = f"s3://{bucket}/{prefix_root}zarr/{zarr_name}"
+        kind = None
         if zarr_name.endswith("_attributes.zarr"):
             kind = "attributes"
         elif zarr_name.endswith("_timeseries.zarr"):
             kind = "timeseries"
-        else:
+
+        explicit_uri = (
+            self._attributes_uri if kind == "attributes" else self._timeseries_uri
+        )
+        if explicit_uri is not None:
+            if write:
+                raise PermissionError(
+                    "explicit attributes_uri/timeseries_uri stores are read-only"
+                )
+            return (
+                explicit_uri,
+                opts,
+                self.release or self._active_release_id,
+                kind,
+                True,
+            )
+
+        if write and self.read_only:
+            raise PermissionError("read-only dataset instances cannot write Zarr")
+        if not (self._is_cloud() and self._use_release_versioning):
             return legacy, opts, None, None, False
+        if kind is None:
+            return legacy, opts, None, None, False
+
         release_id = self._resolve_release_id(write=write)
         if release_id is None:
             return legacy, opts, None, kind, False
         paths = release_paths(
             bucket, prefix, self._release_dataset_id(), release_id
         )
+        if write and self._make_s3fs().exists(
+            paths[kind].removeprefix("s3://")
+        ):
+            raise ReleaseError(
+                f"release {release_id} is immutable: {kind}.zarr already "
+                f"exists at {paths[kind]}; publish a new release id instead"
+            )
         return paths[kind], opts, release_id, kind, True
 
     def _zarr_path_and_opts(self, zarr_name: str, *, write: bool = False):
@@ -763,7 +861,14 @@ class HydroDataset(ABC):
         )
         return out, opts
 
-    def _update_release_metadata(self, kind: str, stations=None):
+    def _update_release_metadata(
+        self,
+        kind: str,
+        stations=None,
+        *,
+        variables=None,
+        time_axis=None,
+    ):
         """Write manifest.json/current.json after a release-aware Zarr write."""
         if not (self._is_cloud() and self._use_release_versioning):
             return None
@@ -781,11 +886,137 @@ class HydroDataset(ABC):
             schema_version=getattr(
                 self, "_zarr_schema_version", ZARR_SCHEMA_VERSION
             ),
+            variables=variables,
+            time_axis=time_axis,
+        )
+
+    @contextmanager
+    def publish_lock(
+        self,
+        release_id=None,
+        *,
+        ttl_seconds: int = 3600,
+        timeout: float = 0.0,
+        force: bool = False,
+    ):
+        """Hold the distributed publish lock for a CAMELS-US release.
+
+        Use this around a multi-step publication to keep the whole sequence
+        under one lock::
+
+            with ds.publish_lock("2026.12.2"):
+                ds.cache_attributes_to_zarr()
+                ds.cache_timeseries_to_zarr()
+
+        ``cache_*_to_zarr`` acquires the same lock automatically when called
+        directly, so nesting is safe.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "publish_lock is only supported for release-aware cloud readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot acquire a publish lock"
+            )
+        if release_id is None:
+            release_id = self._resolve_release_id(write=True)
+        else:
+            release_id = validate_release_id(release_id)
+            if self.release is not None and self.release != release_id:
+                raise ValueError(
+                    f"publish_lock release {release_id!r} does not match "
+                    f"the instance release {self.release!r}"
+                )
+            if (
+                self._active_release_id
+                and self._active_release_id != release_id
+            ):
+                raise ValueError(
+                    f"publish_lock release {release_id!r} does not match "
+                    f"the active release {self._active_release_id!r}"
+                )
+            if self.release is None:
+                self._active_release_id = release_id
+
+        held = getattr(self, "_held_publish_lock", None)
+        if held is not None:
+            if held.release_id == release_id:
+                yield held
+                return
+            raise ReleaseLockError(
+                f"This reader already holds the publish lock for "
+                f"{held.release_id!r}"
+            )
+
+        bucket, prefix, _ = self._zarr_storage_config()
+        lock = PublishLock(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+            ttl_seconds=ttl_seconds,
+        )
+        lock.acquire(timeout=timeout, force=force)
+        self._held_publish_lock = lock
+        try:
+            yield lock
+        finally:
+            try:
+                lock.release()
+            finally:
+                self._held_publish_lock = None
+
+    def force_unlock_release(self, release_id=None) -> None:
+        """Delete a stale publish lock after confirming no publisher runs."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "force_unlock_release is only supported for release-aware "
+                "cloud readers"
+            )
+        release_id = release_id or self.release or self.release_id
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        PublishLock(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+        ).force_unlock()
+
+    def verify_release(self, release_id=None) -> Dict[str, Any]:
+        """Verify the selected release's Zarr tree checksums and sidecars."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "verify_release is only supported for release-aware cloud readers"
+            )
+        if getattr(self, "_attributes_uri", None) is not None:
+            raise ReleaseError(
+                "verify_release is not available for explicitly bound "
+                "component stores"
+            )
+        release_id = release_id or self.release or self.release_id
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        return verify_release_integrity(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
         )
 
     @property
     def release_id(self):
         """Actual release id selected by this reader, or ``None`` for legacy."""
+        if getattr(self, "_attributes_uri", None) is not None:
+            return None
         if not (self._is_cloud() and self._use_release_versioning):
             return self.release
         try:
@@ -796,6 +1027,8 @@ class HydroDataset(ABC):
     @property
     def manifest(self):
         """Manifest of the selected cloud release, when available."""
+        if getattr(self, "_attributes_uri", None) is not None:
+            return None
         if not (self._is_cloud() and self._use_release_versioning):
             return None
         release_id = self.release_id
@@ -843,18 +1076,21 @@ class HydroDataset(ABC):
         finally:
             ds.close()
 
-    def _open_zarr_pref_consolidated(self, out: str, opts: dict) -> xr.Dataset:
+    def _open_zarr_pref_consolidated(self, out, opts: dict) -> xr.Dataset:
         """Open a cloud zarr, preferring consolidated metadata (one GET) and
         falling back to unconsolidated for stores written before B. Both paths
         keep mask_and_scale=False so real 0/1970 values survive.
         """
+        kwargs = {"storage_options": opts} if isinstance(out, str) else {}
         try:
             return xr.open_zarr(
-                out, storage_options=opts, consolidated=True, mask_and_scale=False
+                out, consolidated=True, mask_and_scale=False, **kwargs
             )
-        except Exception:
+        except Exception as exc:
+            if is_permission_error(exc) or isinstance(exc, HydroDatasetError):
+                raise
             return xr.open_zarr(
-                out, storage_options=opts, consolidated=False, mask_and_scale=False
+                out, consolidated=False, mask_and_scale=False, **kwargs
             )
 
     # ── Cache loading hooks ───────────────────────────────────────────────────
@@ -882,7 +1118,11 @@ class HydroDataset(ABC):
                 and self.release is None
                 and release_id != self._active_release_id
             )
-            if self.read_only or current_release_missing:
+            if (
+                self.read_only
+                or self.release is not None
+                or current_release_missing
+            ):
                 raise ReleaseNotReadyError(
                     f"{kind} Zarr is not available for "
                     f"{'release ' + str(release_id) if release_id else 'this dataset'}"

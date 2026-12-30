@@ -154,7 +154,7 @@ class simbi(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -216,7 +216,7 @@ class simbi(HydroDataset):
                 data[temp_vn][i] = pd.to_numeric(t.reindex(all_times), errors="coerce").values
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in (q_vn, pcp_vn, temp_vn):
             arr = root.create_array(vn, shape=(n, nt), chunks=(n, min(nt, 365)),

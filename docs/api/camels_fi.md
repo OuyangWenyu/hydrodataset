@@ -30,6 +30,10 @@ Timeseries variables available (varies by dataset):
 - Solar radiation
 - And more...
 
+**Unit note:** `snow_depth` is served as `snowdepth_m` in metres (`m`);
+aqua-fetch converts the published centimetre values with a factor of `0.01`.
+The local and cloud cache unit labels were corrected from `cm` to `m`.
+
 ## Usage
 
 ### Basic Usage

@@ -20,10 +20,14 @@ hydrodataset or aqua-fetch release does not necessarily change every dataset.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
+import socket
 import subprocess
-from datetime import datetime, timezone
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
@@ -76,6 +80,14 @@ class ReleaseNotFoundError(ReleaseError, DatasetNotReadyError):
 
 class ReleaseNotReadyError(ReleaseError, DatasetNotReadyError):
     """A selected release exists in metadata but its Zarr store is missing."""
+
+
+class ReleaseIntegrityError(ReleaseError):
+    """A release's manifest, sidecar, or Zarr object checksum is inconsistent."""
+
+
+class ReleaseLockError(ReleaseError):
+    """A distributed publish lock could not be acquired or released."""
 
 
 def validate_release_id(release_id: str) -> str:
@@ -143,6 +155,11 @@ def release_paths(
         "basin_index": f"{base}/basins.json",
         "attributes": f"{base}/attributes.zarr",
         "timeseries": f"{base}/timeseries.zarr",
+        "checksums": {
+            "attributes": f"{base}/checksums.attributes.json",
+            "timeseries": f"{base}/checksums.timeseries.json",
+        },
+        "lock": f"{base}/publish.lock.json",
     }
 
 
@@ -161,9 +178,15 @@ def read_json(fs, uri: str) -> Optional[Any]:
 def write_json(fs, uri: str, payload: Any) -> None:
     """Write a UTF-8 JSON object to an S3 URI."""
     path = uri.removeprefix("s3://")
-    data = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
     with fs.open(path, "wb") as fh:
-        fh.write(data.encode("utf-8"))
+        fh.write(_json_bytes(payload))
+
+
+def _json_bytes(payload: Any) -> bytes:
+    """Serialize JSON deterministically so checksums match published bytes."""
+    return json.dumps(
+        payload, ensure_ascii=False, indent=2, sort_keys=True
+    ).encode("utf-8")
 
 
 def read_current_release(
@@ -182,7 +205,7 @@ def read_current_release(
 
 
 @lru_cache(maxsize=1)
-def _git_state() -> tuple[Optional[str], Optional[bool]]:
+def _repo_git_state() -> tuple[Optional[str], Optional[bool]]:
     repo = Path(__file__).resolve().parents[2]
     try:
         commit = subprocess.run(
@@ -206,6 +229,64 @@ def _git_state() -> tuple[Optional[str], Optional[bool]]:
         return commit or None, dirty
     except Exception:
         return None, None
+
+
+def _build_info_git_state() -> tuple[Optional[str], Optional[bool], Optional[str]]:
+    """Read provenance generated at build/image time, if present."""
+    candidates = []
+    env_path = os.environ.get("HYDRODATASET_BUILD_INFO")
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.append(Path(__file__).with_name("_build_info.json"))
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            info = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(info, dict):
+            continue
+        commit = info.get("git_commit") or info.get("commit")
+        if not commit:
+            continue
+        dirty = info.get("git_dirty", info.get("dirty"))
+        return str(commit), dirty if isinstance(dirty, bool) else None, "build_info"
+    return None, None, None
+
+
+def _git_provenance() -> tuple[Optional[str], Optional[bool], Optional[str]]:
+    """Return git provenance, preferring explicit publication metadata.
+
+    Source archives (for example the deployment directory on a server without
+    ``.git``) can provide the revision through ``HYDRODATASET_GIT_COMMIT`` and
+    ``HYDRODATASET_GIT_DIRTY``.  The environment is checked on every call so a
+    publication process can set it after importing the package.  A packaged
+    ``_build_info.json`` (or ``HYDRODATASET_BUILD_INFO``) is the next source,
+    followed by the git checkout itself.
+    """
+    env_commit = os.environ.get("HYDRODATASET_GIT_COMMIT")
+    if env_commit:
+        raw_dirty = os.environ.get("HYDRODATASET_GIT_DIRTY")
+        if raw_dirty is None or raw_dirty == "":
+            dirty = None
+        elif raw_dirty.strip().lower() in {"1", "true", "yes", "y", "on"}:
+            dirty = True
+        elif raw_dirty.strip().lower() in {"0", "false", "no", "n", "off"}:
+            dirty = False
+        else:
+            dirty = None
+        return env_commit.strip(), dirty, "env"
+    build_commit, build_dirty, build_source = _build_info_git_state()
+    if build_commit:
+        return build_commit, build_dirty, build_source
+    repo_commit, repo_dirty = _repo_git_state()
+    return repo_commit, repo_dirty, ("git" if repo_commit else None)
+
+
+def _git_state() -> tuple[Optional[str], Optional[bool]]:
+    commit, dirty, _source = _git_provenance()
+    return commit, dirty
 
 
 @lru_cache(maxsize=1)
@@ -232,14 +313,17 @@ def build_manifest(
     attributes: Optional[str] = None,
     timeseries: Optional[str] = None,
     basin_index: Optional[str] = None,
-    checksum: Optional[str] = None,
+    checksum: Optional[Dict[str, Any]] = None,
+    variables: Optional[Dict[str, Any]] = None,
+    time_axis: Optional[Dict[str, Any]] = None,
+    basin_count: Optional[int] = None,
     created_at: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a manifest payload; callers may preserve an earlier created_at."""
     hd_version, af_version = _package_versions()
-    git_commit, git_dirty = _git_state()
+    git_commit, git_dirty, git_source = _git_provenance()
     return {
-        "manifest_version": 1,
+        "manifest_version": 2,
         "dataset": dataset,
         "release_id": validate_release_id(release_id),
         "upstream_version": upstream_version,
@@ -248,13 +332,215 @@ def build_manifest(
         "aqua_fetch_version": af_version,
         "git_commit": git_commit,
         "git_dirty": git_dirty,
+        "git_source": git_source,
         "created_at": created_at
         or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "attributes": attributes,
         "timeseries": timeseries,
         "basin_index": basin_index,
+        "basin_count": basin_count,
+        "variables": variables or {},
+        "time_axis": time_axis or {},
         "checksum": checksum,
     }
+
+
+def collect_zarr_tree_checksum(
+    fs, store_uri: str, *, chunk_size: int = 8 * 1024 * 1024
+) -> Dict[str, Any]:
+    """Compute a deterministic object-tree checksum for one Zarr store.
+
+    The tree digest is::
+
+        sha256(b"sha256-tree-v1\\n" + sorted(
+            f"{relative_path}\\t{size}\\t{object_sha256}\\n"
+        ))
+
+    Every stored object (metadata and data chunks) participates.  Directory
+    markers are ignored.
+    """
+    prefix = str(store_uri).removeprefix("s3://").rstrip("/")
+    if not prefix:
+        raise ReleaseIntegrityError("Zarr store URI cannot be empty")
+    if hasattr(fs, "invalidate_cache"):
+        fs.invalidate_cache(prefix)
+    paths = fs.find(prefix, detail=False)
+    if isinstance(paths, dict):
+        paths = list(paths)
+
+    objects = []
+    for path in sorted(str(p) for p in paths):
+        if path.endswith("/"):
+            continue
+        relative = path[len(prefix):].lstrip("/")
+        if not relative:
+            continue
+        digest = hashlib.sha256()
+        size = 0
+        with fs.open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                size += len(chunk)
+        objects.append(
+            {
+                "path": relative,
+                "size": size,
+                "sha256": digest.hexdigest(),
+            }
+        )
+
+    objects.sort(key=lambda item: item["path"])
+    tree_lines = [
+        f"{item['path']}\t{item['size']}\t{item['sha256']}\n"
+        for item in objects
+    ]
+    tree_bytes = b"sha256-tree-v1\n" + "".join(tree_lines).encode("utf-8")
+    value = "sha256:" + hashlib.sha256(tree_bytes).hexdigest()
+    return {
+        "format": "sha256-tree-v1",
+        "store": prefix.rsplit("/", 1)[-1],
+        "object_count": len(objects),
+        "size_bytes": sum(item["size"] for item in objects),
+        "value": value,
+        "objects": objects,
+    }
+
+
+def write_component_checksum(
+    fs, store_uri: str, sidecar_uri: str
+) -> Dict[str, Any]:
+    """Compute a component checksum and persist its object-level sidecar."""
+    payload = collect_zarr_tree_checksum(fs, store_uri)
+    sidecar_bytes = _json_bytes(payload)
+    with fs.open(sidecar_uri.removeprefix("s3://"), "wb") as fh:
+        fh.write(sidecar_bytes)
+    return {
+        "algorithm": "sha256-tree-v1",
+        "value": payload["value"],
+        "object_count": payload["object_count"],
+        "size_bytes": payload["size_bytes"],
+        "checksums_file": sidecar_uri.rsplit("/", 1)[-1],
+        "checksums_sha256": "sha256:" + hashlib.sha256(sidecar_bytes).hexdigest(),
+    }
+
+
+def verify_component_checksum(
+    fs,
+    store_uri: str,
+    sidecar_uri: str,
+    expected: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Recompute one component tree and compare it with manifest metadata."""
+    if not isinstance(expected, dict):
+        raise ReleaseIntegrityError(
+            f"Manifest has no component checksum for {store_uri}"
+        )
+    sidecar_key = sidecar_uri.removeprefix("s3://")
+    try:
+        with fs.open(sidecar_key, "rb") as fh:
+            sidecar_bytes = fh.read()
+    except Exception as exc:
+        raise ReleaseIntegrityError(
+            f"Component checksum sidecar is missing: {sidecar_uri}"
+        ) from exc
+    actual_sidecar_sha = "sha256:" + hashlib.sha256(sidecar_bytes).hexdigest()
+    if expected.get("checksums_sha256") != actual_sidecar_sha:
+        raise ReleaseIntegrityError(
+            f"Checksum sidecar digest mismatch for {store_uri}"
+        )
+    try:
+        sidecar_payload = json.loads(sidecar_bytes.decode("utf-8"))
+    except Exception as exc:
+        raise ReleaseIntegrityError(
+            f"Checksum sidecar is not valid JSON: {sidecar_uri}"
+        ) from exc
+    computed = collect_zarr_tree_checksum(fs, store_uri)
+    if sidecar_payload != computed:
+        raise ReleaseIntegrityError(
+            f"Zarr object tree changed since sidecar was written: {store_uri}"
+        )
+    for field in ("value", "object_count", "size_bytes"):
+        if expected.get(field) != computed[field]:
+            raise ReleaseIntegrityError(
+                f"Component checksum mismatch for {store_uri} ({field})"
+            )
+    return {
+        "value": computed["value"],
+        "object_count": computed["object_count"],
+        "size_bytes": computed["size_bytes"],
+        "checksums_file": expected.get("checksums_file"),
+        "checksums_sha256": actual_sidecar_sha,
+    }
+
+
+def verify_release_integrity(
+    fs,
+    *,
+    bucket: str,
+    prefix: Optional[str],
+    dataset_id: str,
+    release_id: str,
+) -> Dict[str, Any]:
+    """Verify Zarr tree checksums, sidecars, basins index and manifest fields."""
+    paths = release_paths(bucket, prefix, dataset_id, release_id)
+    manifest = read_manifest(fs, bucket, prefix, dataset_id, release_id)
+    if not isinstance(manifest, dict):
+        raise ReleaseIntegrityError(
+            f"Manifest not found for release {release_id}"
+        )
+    if manifest.get("dataset") != dataset_id:
+        raise ReleaseIntegrityError(
+            f"Manifest dataset mismatch: {manifest.get('dataset')!r}"
+        )
+    if manifest.get("release_id") != release_id:
+        raise ReleaseIntegrityError(
+            f"Manifest release_id mismatch: {manifest.get('release_id')!r}"
+        )
+    checksum = manifest.get("checksum")
+    components = checksum.get("components") if isinstance(checksum, dict) else None
+    if not isinstance(components, dict) or not components:
+        raise ReleaseIntegrityError(
+            "Manifest has no Zarr tree checksums; republish this release "
+            "with checksum support to verify it"
+        )
+
+    report: Dict[str, Any] = {
+        "dataset": dataset_id,
+        "release_id": release_id,
+        "components": {},
+    }
+    for kind in ("attributes", "timeseries"):
+        store_uri = paths[kind]
+        if not fs.exists(store_uri.removeprefix("s3://")):
+            raise ReleaseIntegrityError(
+                f"Release component is missing: {store_uri}"
+            )
+        report["components"][kind] = verify_component_checksum(
+            fs,
+            store_uri,
+            paths["checksums"][kind],
+            components.get(kind),
+        )
+
+    basins_value = checksum.get("basins") if isinstance(checksum, dict) else None
+    if basins_value:
+        basin_uri = paths["basin_index"]
+        with fs.open(basin_uri.removeprefix("s3://"), "rb") as fh:
+            basin_bytes = fh.read()
+        actual = hashlib.sha256(basin_bytes).hexdigest()
+        if actual != basins_value:
+            raise ReleaseIntegrityError(
+                f"basins.json checksum mismatch for release {release_id}"
+            )
+        report["basins"] = {
+            "value": "sha256:" + actual,
+            "count": manifest.get("basin_count"),
+        }
+    report["verified"] = True
+    return report
 
 
 def update_release_metadata(
@@ -268,6 +554,8 @@ def update_release_metadata(
     stations: Optional[Iterable[str]] = None,
     upstream_version: Optional[str] = None,
     schema_version: int = ZARR_SCHEMA_VERSION,
+    variables: Optional[Dict[str, Any]] = None,
+    time_axis: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Update ``manifest.json`` / ``current.json`` after a Zarr write.
 
@@ -281,13 +569,88 @@ def update_release_metadata(
     previous = read_json(fs, paths["manifest"]) or {}
     has_attrs = fs.exists(paths["attributes"].removeprefix("s3://"))
     has_ts = fs.exists(paths["timeseries"].removeprefix("s3://"))
+    current = read_current_release(fs, bucket, prefix, dataset_id)
+    previous_complete = bool(
+        previous.get("attributes") and previous.get("timeseries")
+    )
+    if has_attrs and has_ts and (
+        current == release_id or previous_complete
+    ):
+        raise ReleaseError(
+            f"release {release_id} is immutable and already published; "
+            "publish a new release id instead of updating its manifest"
+        )
+
+    station_list = None
     basin_index = None
+    basin_path = paths["basin_index"].removeprefix("s3://")
+    basin_exists = fs.exists(basin_path)
+    existing_stations = (
+        read_json(fs, paths["basin_index"]) if basin_exists else None
+    )
+    if basin_exists and not isinstance(existing_stations, list):
+        raise ReleaseError(
+            f"Existing station index {paths['basin_index']} is malformed"
+        )
     if stations is not None:
-        station_list = sorted({str(s) for s in stations})
-        write_json(fs, paths["basin_index"], station_list)
+        requested_stations = sorted({str(s) for s in stations})
+        if existing_stations is not None:
+            existing_list = sorted({str(s) for s in existing_stations})
+            if existing_list != requested_stations:
+                raise ReleaseError(
+                    f"Release {release_id} already has a different station "
+                    "index; attributes/timeseries station sets must match"
+                )
+        else:
+            write_json(fs, paths["basin_index"], requested_stations)
+            basin_exists = True
+        station_list = requested_stations
         basin_index = "basins.json"
-    elif fs.exists(paths["basin_index"].removeprefix("s3://")):
+    elif basin_exists:
         basin_index = "basins.json"
+        station_list = sorted({str(s) for s in existing_stations})
+
+    previous_checksum = previous.get("checksum")
+    checksum = (
+        dict(previous_checksum)
+        if isinstance(previous_checksum, dict)
+        else {}
+    )
+    components_checksum = dict(checksum.get("components") or {})
+    for component_kind, present in (
+        ("attributes", has_attrs),
+        ("timeseries", has_ts),
+    ):
+        if present and (
+            component_kind == kind
+            or component_kind not in components_checksum
+        ):
+            components_checksum[component_kind] = write_component_checksum(
+                fs,
+                paths[component_kind],
+                paths["checksums"][component_kind],
+            )
+    if components_checksum:
+        checksum["components"] = components_checksum
+    if basin_exists:
+        with fs.open(basin_path, "rb") as fh:
+            basin_bytes = fh.read()
+        checksum["algorithm"] = "sha256"
+        checksum["basins"] = hashlib.sha256(basin_bytes).hexdigest()
+    elif not checksum:
+        checksum = None
+
+    variables_catalog = dict(previous.get("variables") or {})
+    if variables is not None:
+        variables_catalog[kind] = variables
+    time_axis_catalog = dict(previous.get("time_axis") or {})
+    if time_axis is not None:
+        time_axis_catalog[kind] = time_axis
+    basin_count = (
+        len(station_list)
+        if station_list is not None
+        else previous.get("basin_count")
+    )
 
     manifest = build_manifest(
         dataset=dataset_id,
@@ -299,7 +662,10 @@ def update_release_metadata(
         attributes="attributes.zarr" if has_attrs else None,
         timeseries="timeseries.zarr" if has_ts else None,
         basin_index=basin_index,
-        checksum=previous.get("checksum"),
+        basin_count=basin_count,
+        checksum=checksum,
+        variables=variables_catalog,
+        time_axis=time_axis_catalog,
         created_at=previous.get("created_at"),
     )
     write_json(fs, paths["manifest"], manifest)
@@ -317,3 +683,235 @@ def read_manifest(
     return read_json(
         fs, release_paths(bucket, prefix, dataset_id, release_id)["manifest"]
     )
+
+
+def _conditional_put_object(fs, bucket: str, key: str, data: bytes) -> bool:
+    """Create an S3 object only if it does not already exist.
+
+    AWS S3/MinIO use ``If-None-Match: *``.  Alibaba Cloud OSS rejects that
+    conditional header and instead supports ``x-oss-forbid-overwrite: true``;
+    both are injected before signing so they participate in authentication.
+    """
+    import botocore.exceptions
+    import botocore.session
+    from botocore.config import Config
+
+    endpoint = str(getattr(fs, "endpoint_url", "") or "")
+    config_kwargs = dict(getattr(fs, "config_kwargs", {}) or {})
+    is_oss = "aliyuncs.com" in endpoint.lower()
+    if is_oss:
+        config_kwargs.setdefault("signature_version", "s3")
+    client_kwargs = dict(getattr(fs, "client_kwargs", {}) or {})
+    try:
+        client = botocore.session.get_session().create_client(
+            "s3",
+            aws_access_key_id=getattr(fs, "key", None),
+            aws_secret_access_key=getattr(fs, "secret", None),
+            aws_session_token=getattr(fs, "token", None),
+            endpoint_url=endpoint or None,
+            config=Config(**config_kwargs),
+            region_name=client_kwargs.get("region_name"),
+        )
+    except Exception as exc:
+        raise ReleaseLockError(
+            f"Could not create S3 client for publish lock: {type(exc).__name__}"
+        ) from exc
+
+    def _add_conditional_header(request, **_kwargs):
+        if is_oss:
+            request.headers["x-oss-forbid-overwrite"] = "true"
+        else:
+            request.headers["If-None-Match"] = "*"
+
+    client.meta.events.register(
+        "before-sign.s3.PutObject", _add_conditional_header
+    )
+    try:
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=data,
+            ContentType="application/json",
+        )
+        return True
+    except botocore.exceptions.ClientError as exc:
+        response = getattr(exc, "response", {}) or {}
+        code = str((response.get("Error") or {}).get("Code", ""))
+        status = (response.get("ResponseMetadata") or {}).get(
+            "HTTPStatusCode"
+        )
+        if code in {
+            "FileAlreadyExists",
+            "PreconditionFailed",
+            "ConditionalRequestConflict",
+        } or status in (409, 412):
+            return False
+        raise ReleaseLockError(
+            f"Could not create publish lock (S3 code={code or status})"
+        ) from exc
+    except Exception as exc:
+        raise ReleaseLockError(
+            f"Could not create publish lock: {type(exc).__name__}"
+        ) from exc
+
+
+class PublishLock:
+    """Lease-based distributed publish lock stored on the release prefix."""
+
+    def __init__(
+        self,
+        fs,
+        *,
+        bucket: str,
+        prefix: Optional[str],
+        dataset_id: str,
+        release_id: str,
+        owner: Optional[str] = None,
+        ttl_seconds: int = 3600,
+        poll_interval: float = 2.0,
+    ):
+        self.fs = fs
+        self.bucket = bucket
+        self.prefix = prefix
+        self.dataset_id = dataset_id
+        self.release_id = validate_release_id(release_id)
+        self.lock_uri = release_paths(
+            bucket, prefix, dataset_id, self.release_id
+        )["lock"]
+        self.lock_path = self.lock_uri.removeprefix("s3://")
+        bucket_prefix = f"{bucket}/"
+        self.lock_key = (
+            self.lock_path[len(bucket_prefix):]
+            if self.lock_path.startswith(bucket_prefix)
+            else self.lock_path
+        )
+        self.owner = owner or (
+            f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:12]}"
+        )
+        self.token = uuid.uuid4().hex
+        self.ttl_seconds = max(1, int(ttl_seconds))
+        self.poll_interval = max(0.01, float(poll_interval))
+        self._acquired = False
+
+    @staticmethod
+    def _now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    def _new_payload(self) -> Dict[str, Any]:
+        now = self._now()
+        return {
+            "lock_version": 1,
+            "dataset": self.dataset_id,
+            "release_id": self.release_id,
+            "owner": self.owner,
+            "token": self.token,
+            "acquired_at": now.isoformat(timespec="seconds"),
+            "expires_at": (
+                now + timedelta(seconds=self.ttl_seconds)
+            ).isoformat(timespec="seconds"),
+        }
+
+    def _read_lock(self) -> Optional[Any]:
+        try:
+            return read_json(self.fs, self.lock_uri)
+        except Exception as exc:
+            raise ReleaseLockError(
+                f"Publish lock is malformed: {self.lock_uri}"
+            ) from exc
+
+    @staticmethod
+    def _expiry(payload: Dict[str, Any]) -> Optional[datetime]:
+        raw = payload.get("expires_at")
+        if not isinstance(raw, str):
+            return None
+        try:
+            value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except Exception:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def acquire(self, *, timeout: float = 0.0, force: bool = False) -> "PublishLock":
+        if self._acquired:
+            return self
+        if force:
+            self.force_unlock()
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            payload = self._new_payload()
+            if _conditional_put_object(
+                self.fs, self.bucket, self.lock_key, _json_bytes(payload)
+            ):
+                self._acquired = True
+                return self
+
+            existing = self._read_lock()
+            if existing is not None and not isinstance(existing, dict):
+                raise ReleaseLockError(
+                    f"Publish lock is malformed: {self.lock_uri}"
+                )
+            if isinstance(existing, dict):
+                expires = self._expiry(existing)
+                if expires is not None and expires <= self._now():
+                    raise ReleaseLockError(
+                        f"Stale publish lock for release {self.release_id} "
+                        f"(owner={existing.get('owner')!r}, "
+                        f"expired={existing.get('expires_at')}); "
+                        "use force_unlock_release() after confirming no "
+                        "publisher is still running"
+                    )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if isinstance(existing, dict):
+                    raise ReleaseLockError(
+                        f"Release {self.release_id} is locked by "
+                        f"{existing.get('owner')!r} until "
+                        f"{existing.get('expires_at')!r}"
+                    )
+                raise ReleaseLockError(
+                    f"Could not acquire publish lock for release "
+                    f"{self.release_id}"
+                )
+            time.sleep(min(self.poll_interval, remaining))
+
+    def refresh(self) -> "PublishLock":
+        if not self._acquired:
+            raise ReleaseLockError("Publish lock is not held by this instance")
+        existing = self._read_lock()
+        if not isinstance(existing, dict) or existing.get("token") != self.token:
+            raise ReleaseLockError(
+                "Publish lock ownership changed; refusing to refresh"
+            )
+        payload = self._new_payload()
+        payload["acquired_at"] = existing.get(
+            "acquired_at", payload["acquired_at"]
+        )
+        write_json(self.fs, self.lock_uri, payload)
+        return self
+
+    def release(self) -> None:
+        if not self._acquired:
+            return
+        existing = self._read_lock()
+        if existing is None:
+            self._acquired = False
+            return
+        if not isinstance(existing, dict) or existing.get("token") != self.token:
+            raise ReleaseLockError(
+                "Publish lock ownership changed; refusing to delete it"
+            )
+        self.fs.rm(self.lock_path)
+        self._acquired = False
+
+    def force_unlock(self) -> None:
+        """Delete the lock object without checking ownership (admin recovery)."""
+        if self.fs.exists(self.lock_path):
+            self.fs.rm(self.lock_path)
+        self._acquired = False
+
+    def __enter__(self) -> "PublishLock":
+        return self.acquire()
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release()

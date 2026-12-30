@@ -703,6 +703,8 @@ class Camels(HydroDataset):
             old_var_name = var_name_mapping.get(var_lst[k], var_lst[k])
             ind = forcing_lst.index(old_var_name)
             out[ind2, k] = data_temp[ind].values[ind1]
+            if forcing_type == "daymet" and var_lst[k] == "vp_hpa":
+                out[:, k] /= 100.0
         return out
 
     def read_relevant_cols(

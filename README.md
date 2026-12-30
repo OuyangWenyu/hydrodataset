@@ -213,7 +213,7 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- Readers access the raw dataset directly on OSS via s3fs and cache analysis-ready data as Zarr stores at `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata). Missing Zarr stores are generated automatically on first read — typically on a cloud VM (ECS) using the internal OSS endpoint for bandwidth.
+- Readers access the raw dataset directly on OSS via s3fs and cache analysis-ready data as Zarr stores at `s3://<bucket>/[prefix/]zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata). Missing Zarr stores are generated automatically on first read — typically on a cloud VM (ECS) using the internal OSS endpoint for bandwidth.
 
 **Recommended usage**: `open_dataset(dataset_id, source=...)` — one call to resolve and construct, `source` picks the backend per call. `resolve_data_path(dataset_id, source=...)` is for when you need the raw path or URI explicitly (e.g. to inspect or pass it on). Both share the same `source` semantics:
 
@@ -238,6 +238,14 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
     t_range=["1990-01-01", "1995-12-31"],
     var_lst=["streamflow"],
 )
+
+# Version-pinned, strictly read-only CAMELS-US release
+ds_release = open_dataset(
+    "camels_us",
+    source="cloud",
+    release="2026.12.3",
+    read_only=True,
+)
 ```
 
 The CLI exposes the same `--source` switch:
@@ -255,12 +263,16 @@ Notes:
 - The config file lives in your home directory (`~/hydro_setting.yml`). A project-level `.hydro_setting.yml` in the project root is also supported and overrides user-level settings.
 - `storage.s3.*` contains credentials — never commit it to a repository.
 - Readers constructed with an `s3://` URI skip local path validation and are treated as cloud readers (`_is_cloud()`).
-- **Read-only caveat:** cloud reads are not strictly read-only yet. If a Zarr
-  group is missing or invalid, a normal read can automatically call
-  `cache_*_to_zarr()` and may remove an existing remote prefix first; this is
-  independent of the `download` flag. Pre-build cloud caches before using
-  read-only credentials. A version-pinned read-only API is tracked in issue
-  #34.
+- **Read-only behavior:** CAMELS-US supports `release=...` and `read_only=True`.
+  `read_only=True` forbids cache generation, deletion and writes, and an
+  explicit `release=...` is also a strict read even without `read_only=True`; missing
+  release components raise `ReleaseNotReadyError` and never fall back to
+  another version. Other readers retain the legacy flat layout; their normal
+  cloud reads can still generate missing flat Zarr stores, so pre-build those
+  stores or use CAMELS-US releases. See [Versioned and strictly read-only CAMELS-US cloud
+  reads](docs/usage.md#versioned-and-strictly-read-only-camels-us-cloud-reads)
+  for release binding, explicit component locations, manifests, full Zarr
+  tree checksum verification and the distributed publish lock.
 
 ## Supported Datasets
 

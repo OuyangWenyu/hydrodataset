@@ -102,6 +102,7 @@ def test_read_timeseries_xrdataset():
     )
     station_data = ts_data["potential_evapotranspiration"]
     result_1 = station_data.values.flatten()
+    assert station_data.attrs["units"] == "mm/h"
     file_path = os.path.join(
         data_path,
         "CAMELSH",
@@ -518,7 +519,6 @@ def test_read_camels_fi_attr_xrdataset():
         data_path,
         "CAMELS_FI",
         "CAMELS-FI",
-        "CAMELS-FI",
         "data",
         "CAMELS_FI_climatic_attributes.csv",
     )
@@ -545,7 +545,6 @@ def test_read_camels_fi_timeseries_xrdataset():
         data_path,
         "CAMELS_FI",
         "CAMELS-FI",
-        "CAMELS-FI",
         "data",
         "timeseries",
         "CAMELS_FI_hydromet_timeseries_1012_19610101-20231231.csv",
@@ -555,6 +554,18 @@ def test_read_camels_fi_timeseries_xrdataset():
     assert np.isclose(
         result_1, result_2, rtol=1e-6
     ), f"Expected {result_2}, got {result_1}"
+
+    snow = ds.read_ts_xrdataset(
+        gage_id_lst=["1012"],
+        var_lst=["snow_depth"],
+        t_range=["1981-01-04", "1981-01-04"],
+        sources={"snow_depth": "observations"},
+    )["snow_depth"]
+    assert snow.attrs["units"] == "m"
+    expected_snow = (
+        ts_df[ts_df["date"] == "1981-01-04"]["snow_depth"].values[0] * 0.01
+    )
+    assert np.isclose(snow.values.flatten()[0], expected_snow, rtol=1e-6)
 
 
 
@@ -841,9 +852,11 @@ def test_read_camels_fr_timeseries_xrdataset():
     )
     df = pd.read_csv(file_path, sep=";", skiprows=7, header=0)
     result_2 = df[df["tsd_date"] == 19810104]["tsd_q_l"].values[0]
+    result_2 = result_2 * 0.001  # source is L/s; the reader exposes m^3/s
     assert np.isclose(
         result_1, result_2, rtol=1e-6
     ), f"Expected {result_2}, got {result_1}"
+    assert station_data.attrs["units"] == "m^3/s"
 
 
 # "Test whether read_attr_xrdataset() from camels_ch correctly reads .nc files and returns a list of watershed ID strings."

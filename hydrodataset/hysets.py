@@ -26,6 +26,14 @@ class HYSETS(_AquaHysets):
     in memory at once.
     """
 
+    @property
+    def dyn_factors(self):
+        factors = super().dyn_factors.copy()
+        # aqua-fetch names the source variable airpres_hpa but stores Pa and
+        # does not scale it.  Convert Pa -> hPa for the local cache.
+        factors["airpres_hpa"] = 0.01
+        return factors
+
     def transform(self, fname: str):
         import netCDF4 as nc
 
@@ -227,6 +235,7 @@ class Hysets(HydroDataset):
     # in J m-2 day-1. h5py reads them raw, so the cloud zarr cache must apply
     # the same conversion to W m-2 that aqua-fetch applies to local data.
     _DYN_FACTORS = {
+        "surface_pressure": 0.01,  # Pa (source) -> hPa (airpres_hpa)
         "surface_downwards_solar_radiation": 1.0 / 86400.0,
         "surface_downwards_thermal_radiation": 1.0 / 86400.0,
         "surface_net_solar_radiation": 1.0 / 86400.0,
@@ -258,7 +267,7 @@ class Hysets(HydroDataset):
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -298,7 +307,7 @@ class Hysets(HydroDataset):
                 cleaned_var_lst.append(cleaned)
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         chunk_b = min(batch_size, n)
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -522,9 +531,9 @@ class Hysets(HydroDataset):
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "observations",
             "sources": {
-                # The source/local cache stores Pa under the historical
-                # airpres_hpa name (aqua-fetch does not convert it).
-                "observations": {"specific_name": "airpres_hpa", "unit": "Pa"}
+                # Local reader and Zarr writer convert the source Pa values
+                # to hPa under the historical airpres_hpa name.
+                "observations": {"specific_name": "airpres_hpa", "unit": "hPa"}
             },
         },
         StandardVariable.U_WIND_SPEED: {

@@ -141,8 +141,8 @@ hydrodataset resolve camels_us --source cloud
 With `source="cloud"`, analysis-ready data is cached as Zarr stores on the bucket:
 
 ```
-s3://<bucket>/zarr/{dataset}_timeseries.zarr
-s3://<bucket>/zarr/{dataset}_attributes.zarr
+s3://<bucket>/[prefix/]zarr/{dataset}_timeseries.zarr
+s3://<bucket>/[prefix/]zarr/{dataset}_attributes.zarr
 ```
 
 CAMELS-US uses the release-aware layout instead:
@@ -164,15 +164,51 @@ For CAMELS-US, use an explicit release and `read_only=True`:
 
 ```python
 ds = open_dataset(
-    "camels_us", source="cloud", release="2026.12.0", read_only=True
+    "camels_us", source="cloud", release="2026.12.3", read_only=True
 )
 ```
 
 In this mode a missing Zarr group raises `ReleaseNotReadyError`; station ids
 come from the release Zarr and no download, generation, deletion or fallback
-to another release is performed. Other readers are not yet release-aware:
-their cloud reads can still generate a missing Zarr store, so use writable
-credentials for cache generation or pre-build those stores.
+to another release is performed. An explicit `release` is already a strict
+read; adding `read_only=True` is recommended. To bind an isolated bucket/prefix
+or caller-managed stores, pass `uri=...` and/or
+`attributes_uri=...` / `timeseries_uri=...` (both component URIs together);
+these never fall back to the global bucket. Missing station, variable,
+permission and readiness failures raise `StationNotFoundError`,
+`VariableNotFoundError`, `DatasetPermissionError` and
+`DatasetNotReadyError` respectively.
+
+Other readers are not yet release-aware and do not expose `read_only`/`release`
+options: their normal cloud reads can still generate a missing flat Zarr store,
+so use writable credentials for cache generation or pre-build those stores.
+
+### How do I verify a CAMELS-US release wasn't altered?
+
+New releases carry a full `sha256-tree-v1` checksum for every object in both
+Zarr stores, with per-object sidecars (`checksums.attributes.json`,
+`checksums.timeseries.json`). Verify explicitly with:
+
+```python
+ds = open_dataset(
+    "camels_us", source="cloud", release="2026.12.3", read_only=True
+)
+report = ds.verify_release()
+```
+
+This recomputes the object trees and checks the sidecars, `basins.json` and
+manifest; a mismatch raises `ReleaseIntegrityError`. Releases published before
+this metadata was added do not have `checksum.components`; publish a new
+release to get verifiable checksums.
+
+### Can two publishers write the same release at once?
+
+No. Publication acquires `releases/<release_id>/publish.lock.json` with an
+atomic conditional PUT (S3/MinIO or Aliyun OSS). `cache_*_to_zarr()` acquire it
+automatically; wrap both calls in `with ds.publish_lock():` to hold one lock
+across the whole publication. A crashed publisher leaves a lease that must be
+cleared explicitly with `ds.force_unlock_release(release_id)` after confirming
+no publisher is still running.
 
 ### The first cloud read is slow. Is this normal?
 

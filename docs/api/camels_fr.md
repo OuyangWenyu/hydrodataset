@@ -30,6 +30,10 @@ Timeseries variables available (varies by dataset):
 - Solar radiation
 - And more...
 
+**Unit note:** the default `hydroportail` streamflow source is stored as
+`q_cms_obs` in `m^3/s`; the raw `tsd_q_l` values (L/s) are multiplied by
+`0.001` in the local cache and Zarr writer. `q_mm_obs` remains `mm/day`.
+
 ## Usage
 
 ### Basic Usage
