@@ -243,7 +243,11 @@ standard names and source entries, plus missing-value count/fraction and the
 actual Zarr fill value; `time_axis` records start/end, length and step;
 `checksum` contains the SHA-256 of `basins.json` and a `components` block
 with each Zarr store's full object-tree checksum and sidecar metadata.
-`basins.json` is the station index. If no current release
+`basins.json` is the station index. A component pointer (`attributes`,
+`timeseries`, `stations`) is written only after that component's writer
+finished and its metadata callback ran; an interrupted writer that left only
+`.zgroup` is never promoted to `current.json`, and `verify_release()` rejects
+incomplete releases. If no current release
 exists and `release` is omitted, the first publication uses the current UTC
 month as `YYYY.MM.0` (override with `HYDRODATASET_RELEASE_ID`); republishing
 once `current.json` exists requires passing an explicit release id.

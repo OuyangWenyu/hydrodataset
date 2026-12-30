@@ -82,6 +82,14 @@
 
 **Improvements**:
 
+-   Release component pointers are recorded only after the corresponding
+    writer finishes and its metadata callback runs. An interrupted writer that
+    left only `.zgroup` can no longer be promoted to `current.json`, and
+    `verify_release()` rejects incomplete releases.
+-   Explicit `attributes_uri` / `timeseries_uri` reads now serve
+    `read_object_ids()` without requiring a repository-level `current.json`.
+    LamaH-CE station topology re-resolves its target after lazy publication
+    and is no longer routed to `timeseries_uri`.
 -   `read_only=True` is enforced by every `cache_*_to_zarr()` writer via
     `write=True` path resolution; CamelsUs checks the release target before
     reading raw S3 objects and uses create-only Zarr opens (`mode="w-"`).

@@ -186,6 +186,7 @@ def test_published_release_is_immutable_and_new_release_can_publish(fake_s3):
         b"{}",
     )
     ds._update_release_metadata("attributes", stations=["01013500"])
+    ds._update_release_metadata("timeseries", stations=["01013500"])
     current = json.loads(
         fake_s3.files["bucket/zarr/camels_us/current.json"].decode()
     )
@@ -242,6 +243,15 @@ def test_immutable_release_metadata_cannot_be_updated(fake_s3):
         "bucket/zarr/camels_us/releases/2026.12.0/attributes.zarr/.zgroup",
         b"{}",
     )
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="2026.12.0",
+        kind="attributes",
+        stations=["01013500"],
+    )
     fake_s3.add(
         "bucket/zarr/camels_us/releases/2026.12.0/timeseries.zarr/.zgroup",
         b"{}",
@@ -252,7 +262,7 @@ def test_immutable_release_metadata_cannot_be_updated(fake_s3):
         prefix="",
         dataset_id="camels_us",
         release_id="2026.12.0",
-        kind="attributes",
+        kind="timeseries",
         stations=["01013500"],
     )
     with pytest.raises(release.ReleaseError):

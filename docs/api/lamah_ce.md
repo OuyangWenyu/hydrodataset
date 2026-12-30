@@ -133,7 +133,10 @@ On cloud releases the connectivity table is published as the optional
 `stations.zarr` component alongside `attributes.zarr` and `timeseries.zarr`;
 `read_stations_xrdataset()` opens it from the selected release. The local flow
 below builds the NetCDF cache with `cache_stations_xrdataset()`; for cloud
-publication use `cache_stations_to_zarr()`.
+publication use `cache_stations_to_zarr()`. Explicit
+`attributes_uri` / `timeseries_uri` binding applies only to those two
+components; in that mode `stations.zarr` is not bound and
+`read_stations_xrdataset()` raises `ReleaseNotReadyError`.
 
 #### Connectivity Variables
 

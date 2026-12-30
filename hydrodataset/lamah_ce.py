@@ -611,9 +611,10 @@ class LamahCe(HydroDataset):
         if self._is_cloud():
             import zarr as _zarr
 
-            out, opts = self._zarr_path_and_opts(
-                self._stations_cache_filename.replace(".nc", ".zarr")
+            stations_name = self._stations_cache_filename.replace(
+                ".nc", ".zarr"
             )
+            out, opts = self._zarr_path_and_opts(stations_name)
             try:
                 ds = xr.open_zarr(out, storage_options=opts, consolidated=False,
                                   mask_and_scale=False)
@@ -629,6 +630,9 @@ class LamahCe(HydroDataset):
                         store=out,
                     )
                 self.cache_stations_to_zarr()
+                # The writer may have published stations.zarr under a release
+                # path (and recorded the active release); resolve it again.
+                out, opts = self._zarr_path_and_opts(stations_name)
                 ds = xr.open_zarr(out, storage_options=opts, consolidated=False,
                                   mask_and_scale=False)
         else:

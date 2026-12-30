@@ -521,6 +521,16 @@ def verify_release_integrity(
         raise ReleaseIntegrityError(
             f"Manifest release_id mismatch: {manifest.get('release_id')!r}"
         )
+    missing_components = [
+        component
+        for component in ("attributes", "timeseries")
+        if not manifest.get(component)
+    ]
+    if missing_components:
+        raise ReleaseIntegrityError(
+            f"Release {release_id} is incomplete; missing components: "
+            f"{missing_components}"
+        )
     checksum = manifest.get("checksum")
     components = checksum.get("components") if isinstance(checksum, dict) else None
     if not isinstance(components, dict) or not components:
@@ -585,19 +595,35 @@ def update_release_metadata(
     """Update ``manifest.json`` / ``current.json`` after a Zarr write.
 
     ``kind`` is ``"attributes"``, ``"timeseries"`` or the optional auxiliary
-    ``"stations"`` component.  The manifest lists the components as they
-    currently exist in this release, so a partially built release is visible
-    and its missing component remains explicit.  Auxiliary components (such as
-    LamaH-CE stream topology) must be written before the attributes/timeseries
-    pair completes the release and ``current.json`` is set.
+    ``"stations"`` component.  This function is called after a component's
+    writer has completed, so the supplied ``kind`` is recorded as completed in
+    the manifest.  Other components are trusted only from the previous
+    manifest, never from the mere existence of a Zarr directory: a writer that
+    created only ``.zgroup`` and then crashed must not be treated as done.
+    ``current.json`` is written only after both attributes and timeseries have
+    been recorded as completed.
     """
     if kind not in ("attributes", "timeseries", "stations"):
         raise ReleaseError(f"unknown release component: {kind!r}")
     paths = release_paths(bucket, prefix, dataset_id, release_id)
     previous = read_json(fs, paths["manifest"]) or {}
-    has_attrs = fs.exists(paths["attributes"].removeprefix("s3://"))
-    has_ts = fs.exists(paths["timeseries"].removeprefix("s3://"))
-    has_stations = fs.exists(paths["stations"].removeprefix("s3://"))
+    store_exists = {
+        component: fs.exists(paths[component].removeprefix("s3://"))
+        for component in ("attributes", "timeseries", "stations")
+    }
+    # A component pointer in the manifest is the persistent record that its
+    # writer finished and its metadata callback ran.  Only the component being
+    # updated now may become recorded from the store; existing directories for
+    # other components are not evidence of a completed write.
+    recorded = {
+        component: bool(previous.get(component))
+        for component in ("attributes", "timeseries", "stations")
+    }
+    if store_exists[kind]:
+        recorded[kind] = True
+    has_attrs = recorded["attributes"]
+    has_ts = recorded["timeseries"]
+    has_stations = recorded["stations"]
     current = read_current_release(fs, bucket, prefix, dataset_id)
     previous_complete = bool(
         previous.get("attributes") and previous.get("timeseries")

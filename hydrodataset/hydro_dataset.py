@@ -122,16 +122,32 @@ def _release_object_ids(method):
         if getattr(self, "_release_object_ids_handled", False):
             return method(self, *args, **kwargs)
 
-        strict = self.read_only or self.release is not None
-        try:
-            release_id = self._resolve_release_id(write=False)
-        except ReleaseError:
-            if strict:
-                raise
+        explicit_components = (
+            getattr(self, "_attributes_uri", None) is not None
+            or getattr(self, "_timeseries_uri", None) is not None
+        )
+        if explicit_components:
+            # Explicit attributes_uri/timeseries_uri stores are caller-bound
+            # read-only components; they do not depend on a repository-level
+            # current.json pointer.
+            strict = True
             release_id = None
-        if release_id is None:
+        else:
+            strict = self.read_only or self.release is not None
+            try:
+                release_id = self._resolve_release_id(write=False)
+            except ReleaseError:
+                if strict:
+                    raise
+                release_id = None
+        if release_id is None and not explicit_components:
             return method(self, *args, **kwargs)
 
+        target_label = (
+            "explicit component stores"
+            if explicit_components
+            else f"release {release_id!r}"
+        )
         ids_by_kind = {}
         for kind in ("attributes", "timeseries"):
             zarr_name = self._release_zarr_name(kind)
@@ -144,7 +160,7 @@ def _release_object_ids(method):
             if strict:
                 raise ReleaseNotReadyError(
                     "Release Zarr components are not ready for station "
-                    f"listing (release={release_id!r})",
+                    f"listing ({target_label})",
                     dataset=self._release_dataset_id(),
                 )
             return method(self, *args, **kwargs)
@@ -157,7 +173,7 @@ def _release_object_ids(method):
             if missing:
                 raise ReleaseNotReadyError(
                     "Release Zarr component(s) not ready for station "
-                    f"listing: {missing} (release={release_id!r})",
+                    f"listing: {missing} ({target_label})",
                     dataset=self._release_dataset_id(),
                 )
             if set(ids_by_kind["attributes"]) != set(
@@ -970,9 +986,11 @@ class HydroDataset(ABC):
         elif zarr_name.endswith("_stations.zarr"):
             kind = "stations"
 
-        explicit_uri = (
-            self._attributes_uri if kind == "attributes" else self._timeseries_uri
-        )
+        explicit_uri = None
+        if kind == "attributes":
+            explicit_uri = self._attributes_uri
+        elif kind == "timeseries":
+            explicit_uri = self._timeseries_uri
         if explicit_uri is not None:
             if write:
                 raise PermissionError(
@@ -988,6 +1006,14 @@ class HydroDataset(ABC):
 
         if write and self.read_only:
             raise PermissionError("read-only dataset instances cannot write Zarr")
+        if kind == "stations" and (
+            self._attributes_uri is not None or self._timeseries_uri is not None
+        ):
+            raise ReleaseNotReadyError(
+                "stations.zarr is not bound when only explicit "
+                "attributes_uri/timeseries_uri are provided",
+                dataset=self._release_dataset_id(),
+            )
         if not (self._is_cloud() and self._use_release_versioning):
             return legacy, opts, None, None, False
         if kind is None:
