@@ -229,8 +229,11 @@ interrupted, rerunning the publication command repairs the pointer without
 rewriting the components. Recovery checks the recorded pre-publication
 pointer and verifies the full release integrity first: a stale journal cannot
 roll back a newer `current` release, and checksum-less/legacy manifests or
-tampered component trees are not promoted. An explicit `release` makes reads
-strict, but the explicit `cache_*_to_zarr()` call is still the publisher
+tampered component trees are not promoted. All `current.json` updates take a
+dataset-scoped pointer lock and re-check the pointer before writing, so
+concurrent publications cannot be rolled back; a transient journal read error
+aborts recovery without deleting the journal. An explicit `release` makes
+reads strict, but the explicit `cache_*_to_zarr()` call is still the publisher
 action; it runs only on a writable instance and is rejected for a completed
 component.
 

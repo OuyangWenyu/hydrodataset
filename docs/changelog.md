@@ -92,7 +92,9 @@
     rewriting the components. Recovery journals record the pre-publication
     pointer and require full tree/integrity verification before promotion, so
     a stale journal cannot roll back a newer current release and unverified or
-    checksum-less legacy manifests are not promoted.
+    checksum-less legacy manifests are not promoted. Pointer updates are
+    serialized with a dataset-scoped lock and re-checked before writing;
+    transient journal read failures leave the recovery journal intact.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.
     LamaH-CE station topology re-resolves its target after lazy publication

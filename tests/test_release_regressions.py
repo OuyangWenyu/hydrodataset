@@ -74,6 +74,73 @@ class _RetryPublisher(HydroDataset):
         raise AssertionError("timeseries writer must not run on retry")
 
 
+def _publish_release_pair(fs, release_id):
+    base = f"bucket/zarr/retry_publisher/releases/{release_id}"
+    fs.add(f"{base}/attributes.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fs,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id=release_id,
+        kind="attributes",
+        stations=["01013500"],
+    )
+    fs.add(f"{base}/timeseries.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fs,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id=release_id,
+        kind="timeseries",
+        stations=["01013500"],
+    )
+    return base
+
+
+def _prepare_failed_pointer_recovery(fake_s3, monkeypatch):
+    _publish_release_pair(fake_s3, "rel-1")
+    base2 = f"bucket/zarr/retry_publisher/releases/rel-2"
+    fake_s3.add(f"{base2}/attributes.zarr/.zgroup", b"{}")
+    release.update_release_metadata(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="retry_publisher",
+        release_id="rel-2",
+        kind="attributes",
+        stations=["01013500"],
+    )
+    fake_s3.add(f"{base2}/timeseries.zarr/.zgroup", b"{}")
+    real_write_json = release.write_json
+    injected = {"failed": False}
+
+    def _flaky_write_json(fs, uri, payload):
+        if uri.endswith("/current.json") and not injected["failed"]:
+            injected["failed"] = True
+            raise RuntimeError("injected current pointer write failure")
+        return real_write_json(fs, uri, payload)
+
+    monkeypatch.setattr(release, "write_json", _flaky_write_json)
+    with pytest.raises(RuntimeError, match="injected"):
+        release.update_release_metadata(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="retry_publisher",
+            release_id="rel-2",
+            kind="timeseries",
+            stations=["01013500"],
+        )
+    monkeypatch.setattr(release, "write_json", real_write_json)
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-1"}
+    assert f"{base2}/publish.pending.json" in fake_s3.files
+    return base2
+
+
 def test_partial_timeseries_is_not_published_by_attributes_metadata():
     fs = _FakeS3()
     base = "bucket/zarr/demo/releases/r1"
@@ -321,6 +388,69 @@ def test_pointer_retry_does_not_promote_tampered_component(
     with pytest.raises(release.ReleaseIntegrityError):
         ds.cache_attributes_to_zarr()
     assert "bucket/zarr/retry_publisher/current.json" not in fake_s3.files
+
+
+def test_recovery_does_not_rollback_concurrent_newer_release(
+    fake_s3, monkeypatch
+):
+    _prepare_failed_pointer_recovery(fake_s3, monkeypatch)
+    real_verify = release.verify_release_integrity
+
+    def _verify_while_newer_publishes(fs, **kwargs):
+        result = real_verify(fs, **kwargs)
+        # Simulate a newer publication advancing current.json while the
+        # recovery is verifying rel-2.
+        release.write_json(
+            fs,
+            "s3://bucket/zarr/retry_publisher/current.json",
+            {"release_id": "rel-3"},
+        )
+        return result
+
+    monkeypatch.setattr(
+        release, "verify_release_integrity", _verify_while_newer_publishes
+    )
+    ds = _RetryPublisher("s3://bucket/", release="rel-2")
+    with pytest.raises(release.ReleaseError, match="immutable"):
+        ds.cache_attributes_to_zarr()
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-3"}
+    assert (
+        "bucket/zarr/retry_publisher/releases/rel-2/publish.pending.json"
+        not in fake_s3.files
+    )
+
+
+def test_transient_journal_read_failure_preserves_recovery(
+    fake_s3, monkeypatch
+):
+    base2 = _prepare_failed_pointer_recovery(fake_s3, monkeypatch)
+    real_read_json = release.read_json
+    failed = {"once": False}
+
+    def _flaky_read_json(fs, uri):
+        if uri.endswith("/publish.pending.json") and not failed["once"]:
+            failed["once"] = True
+            raise RuntimeError("injected pending journal read failure")
+        return real_read_json(fs, uri)
+
+    monkeypatch.setattr(release, "read_json", _flaky_read_json)
+    ds = _RetryPublisher("s3://bucket/", release="rel-2")
+    with pytest.raises(RuntimeError, match="injected"):
+        ds.cache_attributes_to_zarr()
+    assert f"{base2}/publish.pending.json" in fake_s3.files
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-1"}
+
+    # Once the transient read failure is gone, a retry can still finalize.
+    monkeypatch.setattr(release, "read_json", real_read_json)
+    ds.cache_attributes_to_zarr()
+    assert json.loads(
+        fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
+    ) == {"release_id": "rel-2"}
+    assert f"{base2}/publish.pending.json" not in fake_s3.files
 
 
 def test_complete_manifest_without_checksums_is_not_promoted():

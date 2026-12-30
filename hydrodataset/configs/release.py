@@ -38,6 +38,8 @@ from hydrodataset.exceptions import DatasetNotReadyError, HydroDatasetError
 
 ZARR_SCHEMA_VERSION = 2
 _RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_POINTER_LOCK_TIMEOUT = 60.0
+_POINTER_LOCK_POLL_INTERVAL = 0.2
 
 # Upstream dataset releases as published by the source projects.  Unknown
 # datasets are recorded as None rather than guessed.
@@ -151,6 +153,7 @@ def release_paths(
     return {
         "dataset_root": root,
         "current": f"{root}/current.json",
+        "pointer_lock": f"{root}/current.lock.json",
         "release_root": base,
         "manifest": f"{base}/manifest.json",
         "basin_index": f"{base}/basins.json",
@@ -293,32 +296,57 @@ def finalize_release_if_pending(
     ):
         return False
     pending_key = paths["pending"].removeprefix("s3://")
-    pending = fs.exists(pending_key)
-    pending_payload = None
-    if pending:
-        try:
-            pending_payload = read_json(fs, paths["pending"])
-        except Exception:
-            pending_payload = {}
-    current = read_current_release(fs, bucket, prefix, dataset_id)
-    if current == release_id:
-        if pending:
-            fs.rm(pending_key)
-            return True
-        return False
-    if pending:
+
+    def _inspect():
+        current = read_current_release(fs, bucket, prefix, dataset_id)
+        pending_exists = fs.exists(pending_key)
+        payload = (
+            read_json(fs, paths["pending"]) if pending_exists else None
+        )
         previous_current = (
-            pending_payload.get("previous_current")
-            if isinstance(pending_payload, dict)
+            payload.get("previous_current")
+            if isinstance(payload, dict)
             else None
         )
-        if previous_current != current:
-            # Another publication advanced the pointer after this release.
-            # Discard the stale journal and never roll current backwards.
-            fs.rm(pending_key)
+        return current, pending_exists, previous_current
+
+    def _classify(current, pending, previous_current) -> str:
+        if current == release_id:
+            return "already"
+        if pending:
+            # If another publication advanced the pointer after this release,
+            # the journal is stale; never roll current backwards.
+            return "stale" if previous_current != current else "proceed"
+        return "proceed" if current is None else "immutable"
+
+    def _handle_non_proceed(action: str, pending: bool) -> bool:
+        if action == "already":
+            if pending:
+                fs.rm(pending_key)
+                return True
             return False
-    elif current is not None:
+        if action == "stale" and pending:
+            fs.rm(pending_key)
         return False
+
+    # Phase 1: check pointer/journal without holding the lock during a possibly
+    # expensive object-tree verification.  A transient read failure propagates
+    # and leaves the journal intact for a later retry.
+    with PublishLock(
+        fs,
+        bucket=bucket,
+        prefix=prefix,
+        dataset_id=dataset_id,
+        release_id=release_id,
+        scope="dataset",
+        ttl_seconds=3600,
+        poll_interval=_POINTER_LOCK_POLL_INTERVAL,
+    ).acquire(timeout=_POINTER_LOCK_TIMEOUT):
+        current, pending, previous_current = _inspect()
+        action = _classify(current, pending, previous_current)
+        if action != "proceed":
+            return _handle_non_proceed(action, pending)
+
     if not (
         fs.exists(paths["attributes"].removeprefix("s3://"))
         and fs.exists(paths["timeseries"].removeprefix("s3://"))
@@ -334,15 +362,32 @@ def finalize_release_if_pending(
         dataset_id=dataset_id,
         release_id=release_id,
     )
-    if not pending:
-        write_json(
-            fs,
-            paths["pending"],
-            {"release_id": release_id, "previous_current": current},
-        )
-    write_json(fs, paths["current"], {"release_id": release_id})
-    fs.rm(pending_key)
-    return True
+
+    # Phase 3: re-check and update the shared current pointer under the same
+    # dataset-scoped lock, so a concurrent publication cannot be rolled back.
+    with PublishLock(
+        fs,
+        bucket=bucket,
+        prefix=prefix,
+        dataset_id=dataset_id,
+        release_id=release_id,
+        scope="dataset",
+        ttl_seconds=3600,
+        poll_interval=_POINTER_LOCK_POLL_INTERVAL,
+    ).acquire(timeout=_POINTER_LOCK_TIMEOUT):
+        current, pending, previous_current = _inspect()
+        action = _classify(current, pending, previous_current)
+        if action != "proceed":
+            return _handle_non_proceed(action, pending)
+        if not pending:
+            write_json(
+                fs,
+                paths["pending"],
+                {"release_id": release_id, "previous_current": current},
+            )
+        write_json(fs, paths["current"], {"release_id": release_id})
+        fs.rm(pending_key)
+        return True
 
 
 @lru_cache(maxsize=1)
@@ -876,21 +921,39 @@ def update_release_metadata(
     )
     pending_key = paths["pending"].removeprefix("s3://")
     if has_attrs and has_ts:
-        # Journal the finalization before touching manifest/current so a
-        # failed current.json write can be recovered by retrying publication.
-        write_json(
+        # All current.json updates share one dataset-scoped lock.  Re-read the
+        # pointer under that lock so a concurrent publication is never rolled
+        # back by a slower finalizer.
+        with PublishLock(
             fs,
-            paths["pending"],
-            {"release_id": release_id, "previous_current": current},
-        )
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=dataset_id,
+            release_id=release_id,
+            scope="dataset",
+            ttl_seconds=3600,
+            poll_interval=_POINTER_LOCK_POLL_INTERVAL,
+        ).acquire(timeout=_POINTER_LOCK_TIMEOUT):
+            current_now = read_current_release(fs, bucket, prefix, dataset_id)
+            if current_now != current:
+                raise ReleaseError(
+                    f"current release pointer changed concurrently for "
+                    f"{dataset_id}; refusing to overwrite it with "
+                    f"release {release_id}"
+                )
+            # Journal the finalization before touching manifest/current so a
+            # failed current write can be recovered by retrying publication.
+            write_json(
+                fs,
+                paths["pending"],
+                {"release_id": release_id, "previous_current": current_now},
+            )
+            write_json(fs, paths["manifest"], manifest)
+            write_json(fs, paths["current"], {"release_id": release_id})
+            if fs.exists(pending_key):
+                fs.rm(pending_key)
+        return manifest
     write_json(fs, paths["manifest"], manifest)
-    # current.json represents a complete release: both attributes and
-    # timeseries must exist, otherwise a normal read could latch onto a
-    # half-built release and refuse to generate the missing component.
-    if has_attrs and has_ts:
-        write_json(fs, paths["current"], {"release_id": release_id})
-        if fs.exists(pending_key):
-            fs.rm(pending_key)
     return manifest
 
 
@@ -916,6 +979,15 @@ def _conditional_put_object(fs, bucket: str, key: str, data: bytes) -> bool:
     endpoint = str(getattr(fs, "endpoint_url", "") or "")
     config_kwargs = dict(getattr(fs, "config_kwargs", {}) or {})
     is_oss = "aliyuncs.com" in endpoint.lower()
+    if not endpoint or not getattr(fs, "key", None):
+        # Minimal in-memory filesystems used by tests do not have S3 client
+        # attributes; emulate create-only semantics without botocore.
+        full_key = f"{bucket}/{key}"
+        if fs.exists(full_key):
+            return False
+        with fs.open(full_key, "wb") as fh:
+            fh.write(data)
+        return True
     if is_oss:
         config_kwargs.setdefault("signature_version", "s3")
     client_kwargs = dict(getattr(fs, "client_kwargs", {}) or {})
@@ -973,7 +1045,7 @@ def _conditional_put_object(fs, bucket: str, key: str, data: bytes) -> bool:
 
 
 class PublishLock:
-    """Lease-based distributed publish lock stored on the release prefix."""
+    """Lease-based distributed lock for a release or dataset pointer."""
 
     def __init__(
         self,
@@ -983,18 +1055,23 @@ class PublishLock:
         prefix: Optional[str],
         dataset_id: str,
         release_id: str,
+        scope: str = "release",
         owner: Optional[str] = None,
         ttl_seconds: int = 3600,
         poll_interval: float = 2.0,
     ):
+        if scope not in ("release", "dataset"):
+            raise ReleaseError(f"unknown publish lock scope: {scope!r}")
         self.fs = fs
         self.bucket = bucket
         self.prefix = prefix
         self.dataset_id = dataset_id
+        self.scope = scope
         self.release_id = validate_release_id(release_id)
-        self.lock_uri = release_paths(
+        paths = release_paths(
             bucket, prefix, dataset_id, self.release_id
-        )["lock"]
+        )
+        self.lock_uri = paths["pointer_lock"] if scope == "dataset" else paths["lock"]
         self.lock_path = self.lock_uri.removeprefix("s3://")
         bucket_prefix = f"{bucket}/"
         self.lock_key = (
