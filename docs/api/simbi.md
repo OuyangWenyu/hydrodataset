@@ -22,12 +22,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow
-- Precipitation  
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- And additional variables depending on the dataset
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_mean`
 
 ## Usage
 
@@ -85,19 +81,15 @@ areas = ds.read_area(gage_id_lst=basin_ids[:10])
 mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ```
 
-### Working with Multiple Data Sources
+## Data Sources
 
-If the dataset provides multiple sources for variables:
+Each standardized variable has a single default source, so no `sources` override is needed:
 
 ```python
-# Request specific data source
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
-    t_range=["1990-01-01", "2000-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify source
-        "streamflow"  # Use default source
-    ]
+    t_range=["1990-01-01", "1995-12-31"],
+    var_lst=['streamflow', 'precipitation'],
 )
 ```
 

@@ -8,11 +8,11 @@
 
 原则:**CLI 是薄薄一层**——只做"解析参数 → 调用现有 API → 格式化输出",不包含任何数据处理逻辑。
 
-## 二、调研:项目现状
+## 二、调研:实现前项目现状
 
 | 方面 | 现状 |
 |------|------|
-| 打包后端 | `pyproject.toml` + hatchling(`hatchling.build`),无 `[project.scripts]` 入口 |
+| 打包后端 | `pyproject.toml` + hatchling(`hatchling.build`);调研时无入口,现已添加 `[project.scripts]` |
 | 公共 API | `resolve_data_path(dataset_id, source=...)`、`open_dataset(dataset_id, source=...)`(返回实例化好的 reader)、`READER_ALIASES`、`_DEFAULT_REGISTRY`、`ResolverContext`、settings 助手 |
 | reader 方法 | `read_object_ids` / `read_ts_xrdataset` / `read_attr_xrdataset` / `available_static_features` / `available_dynamic_features` / `default_t_range` / `cache_*_to_zarr` |
 | 已有类 CLI | `examples/read_dataset.py`(argparse 手写的单数据集读取示例)——作为设计参考,但**不改造它**,CLI 另起独立模块 |
@@ -67,6 +67,10 @@ hydrodataset = "hydrodataset.cli:app"
 - `--vars/-v`:逗号分隔标准变量名,省略则全部(时序=全部动态、属性=全部静态)。
 - `--t-range/-t`:`START,END`,省略则数据集默认范围。
 - `--out/-o`:`.nc`(to_netcdf)/ `.csv`(to_dataframe().to_csv);省略则打印摘要。
+
+当前 CLI 的版本固定能力有限:所有子命令共享 `--source`,但尚未暴露
+`release` / `read_only` / `uri` 参数。需要固定或只读打开某个 release 时,请使用
+Python API(`open_dataset(..., release=..., read_only=True)`).
 
 ## 六、安装与使用
 

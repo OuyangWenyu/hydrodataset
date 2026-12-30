@@ -45,7 +45,7 @@ You never construct a data path by hand. `open_dataset(dataset_id, source="local
 The core workflow is:
 1.  **Resolve**: `resolve_data_path` / `open_dataset` turns a dataset id into an absolute local path or an `s3://` URI, using the config in `~/hydro_setting.yml`.
 2.  **Standardize**: The `hydrodataset` reader (backed by `AquaFetch`) fetches raw data and exposes it through a consistent, unified interface across all datasets.
-3.  **Cache**: On the first run, the data is processed into an `xarray.Dataset` and saved as `.nc` files (timeseries + attributes) in the local cache directory — or as Zarr stores on cloud storage for `source="cloud"`.
+3.  **Cache**: Locally, the first run processes data into `.nc` files (timeseries + attributes) in the cache directory. Cloud reads resolve pre-published immutable Zarr releases through `current.json` (a dataset without a release can still generate a store).
 4.  **Access**: All subsequent requests read from the fast cache (NetCDF locally / Zarr on cloud), giving you analysis-ready data instantly.
 
 ## Installation
@@ -183,7 +183,7 @@ us_ds.read_ts_xrdataset(gage_id_lst=["01013500"], var_lst=["streamflow"], t_rang
 aus_ds.read_ts_xrdataset(gage_id_lst=["A4260522"], var_lst=["streamflow"], t_range=["1990-01-01", "1995-12-31"])
 ```
 
-Similarly, you can use `precipitation`, `temperature_max`, etc., across datasets. See [Standard Variables](api/standard_variables.md) for the comprehensive list of standardized names and their coverage across datasets.
+Similarly, you can use `precipitation`, `temperature_max`, etc., across datasets. See [Standard Variables](https://OuyangWenyu.github.io/hydrodataset/api/standard_variables/) for the comprehensive list of standardized names and their coverage across datasets.
 
 ## Local vs Cloud Data Access
 
@@ -213,7 +213,7 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- Readers access the raw dataset directly on OSS via s3fs and cache analysis-ready data as Zarr stores at `s3://<bucket>/[prefix/]zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata). Missing Zarr stores are generated automatically on first read — typically on a cloud VM (ECS) using the internal OSS endpoint for bandwidth.
+- Readers access raw data on OSS and read analysis-ready data from immutable release Zarr stores at `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` (selected by `current.json` or `release=...`). The published bucket has 27 release roots: `camels_us` at `2026.12.3` and 26 other roots at `2026.12.0`; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet. A dataset without a release pointer can still generate a legacy store on a normal non-pinned read, typically on a cloud VM (ECS) using the internal OSS endpoint for bandwidth.
 
 **Recommended usage**: `open_dataset(dataset_id, source=...)` — one call to resolve and construct, `source` picks the backend per call. `resolve_data_path(dataset_id, source=...)` is for when you need the raw path or URI explicitly (e.g. to inspect or pass it on). Both share the same `source` semantics:
 
@@ -267,11 +267,12 @@ Notes:
   `read_only=True`. `read_only=True` forbids cache generation, deletion and
   writes, and an explicit `release=...` is also a strict read even without
   `read_only=True`; missing release components raise `ReleaseNotReadyError`
-  and never fall back to another version. When a dataset has no
-  `current.json` yet, normal cloud reads keep using its legacy flat Zarr
-  stores (and can generate them if missing); once a release is published,
-  reads resolve through `current.json`. See [Versioned and strictly read-only
-  cloud reads](docs/usage.md#versioned-and-strictly-read-only-cloud-reads)
+  and never fall back to another version. In the published bucket all current
+  cloud caches are releases (`camels_us` `2026.12.3`, the other 26 published
+  roots `2026.12.0`); legacy flat stores were removed, and CAMELS-NZ daily
+  (`camels_nz_d`) has no cloud cache yet. The code still keeps a legacy flat
+  fallback for repositories whose datasets have no `current.json`. See [Versioned and strictly read-only
+  cloud reads](https://OuyangWenyu.github.io/hydrodataset/usage/#versioned-and-strictly-read-only-cloud-reads)
   for release binding, explicit component locations, manifests, full Zarr
   tree checksum verification and the distributed publish lock.
 
@@ -324,9 +325,9 @@ ds.read_ts_xrdataset(...)                     # Read timeseries
 
 ### ⚡ Fast Caching (NetCDF locally, Zarr on cloud)
 
-First access processes and caches data; all subsequent reads are instant:
+Local first access processes and caches data; cloud data is read from pre-published releases:
 - **Local**: NetCDF files such as `{dataset}_timeseries.nc` / `{dataset}_attributes.nc` (some datasets add a version or time-step suffix)
-- **Cloud**: immutable releases under `zarr/<dataset>/releases/<release_id>/` selected with `release=...` and `current.json` for every cloud Zarr dataset, with legacy flat stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` used only when a dataset has no release pointer yet.
+- **Cloud**: immutable releases under `[prefix/]zarr/<dataset>/releases/<release_id>/` selected with `release=...` and `current.json`; legacy flat stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` exist only as a fallback for repositories without a release pointer.
 - Configured via `~/hydro_setting.yml` (`storage.cache` locally, `storage.s3` for cloud)
 
 ### 🔄 Standardized Variable Names
@@ -362,14 +363,14 @@ print(stations)
 # Returns: NEXTDOWNID, dist_hdn, elev_diff, strm_slope
 ```
 
-See [LamaH-CE API documentation](api/lamah_ce.md#station-connectivity-data) for detailed variable descriptions and usage examples.
+See [LamaH-CE API documentation](https://OuyangWenyu.github.io/hydrodataset/api/lamah_ce/#station-connectivity-data) for detailed variable descriptions and usage examples.
 
 
 ## Project Status
 
 hydrodataset provides unified access to **27 hydrological datasets**, all implemented on the `HydroDataset` base class with the ADR 0001 path-resolution architecture (`resolve_data_path` → absolute URI → reader). CAMELS-US and CAMELS-AUS serve as the reference implementations; every other supported dataset follows the same pattern.
 
-New datasets and features are added continuously. Please check the [Changelog](changelog.md) for the latest updates.
+New datasets and features are added continuously. Please check the [Changelog](https://OuyangWenyu.github.io/hydrodataset/changelog/) for the latest updates.
 
 ## Credits
 

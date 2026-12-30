@@ -22,12 +22,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow
-- Precipitation  
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- And additional variables depending on the dataset
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `temperature_mean`, `solar_radiation`, `evaporation`, `snow_water_equivalent`, `surface_pressure`, `u_wind_speed`, `v_wind_speed`, `longwave_solar_radiation`, `snow_density`
 
 **Unit note:** `surface_pressure` is served as `airpres_hpa` in `hPa`; the
 source ERA5 NetCDF stores Pa, so the local reader and Zarr writer apply a
@@ -89,21 +85,21 @@ areas = ds.read_area(gage_id_lst=basin_ids[:10])
 mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ```
 
-### Working with Multiple Data Sources
+## Data Sources
 
-If the dataset provides multiple sources for variables:
+Some standardized variables have multiple sources. Pass a `sources` mapping from standard variable name to source key; for example:
 
 ```python
-# Request specific data source
+# Request streamflow from the 'observations_cms' source (other keys: 'observations_mm')
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
-    t_range=["1990-01-01", "2000-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify source
-        "streamflow"  # Use default source
-    ]
+    t_range=["1990-01-01", "1995-12-31"],
+    var_lst=['streamflow', 'precipitation', 'temperature_mean'],
+    sources={'streamflow': 'observations_cms'},
 )
 ```
+
+Variables without an entry in `sources` use their default source. See `ds.available_dynamic_features` / the class documentation for all source keys.
 
 ## API Reference
 

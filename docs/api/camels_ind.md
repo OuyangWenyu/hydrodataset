@@ -22,13 +22,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available (varies by dataset):
-- Streamflow
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `temperature_mean`, `solar_radiation`, `longwave_solar_radiation`, `wind_speed`, `v_wind_speed`, `u_wind_speed`, `relative_humidity`, `potential_evapotranspiration`, `evapotranspiration`, `evaporation`, `volumetric_soil_water_layer1`, `volumetric_soil_water_layer2`, `volumetric_soil_water_layer3`, `volumetric_soil_water_layer4`
 
 ## Usage
 
@@ -85,19 +80,19 @@ mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 
 ## Data Sources
 
-The dataset supports multiple data sources for certain variables. Check the class documentation for available sources and use tuple notation to specify:
+Some standardized variables have multiple sources. Pass a `sources` mapping from standard variable name to source key; for example:
 
 ```python
-# Request specific data source
+# Request potential_evapotranspiration from the 'default' source (other keys: 'gleam')
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify ERA5-Land source
-        "streamflow"  # Use default source
-    ]
+    var_lst=['potential_evapotranspiration', 'streamflow', 'precipitation'],
+    sources={'potential_evapotranspiration': 'default'},
 )
 ```
+
+Variables without an entry in `sources` use their default source. See `ds.available_dynamic_features` / the class documentation for all source keys.
 
 ## API Reference
 

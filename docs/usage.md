@@ -66,9 +66,9 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
-- Releases are selected through `current.json` or an explicit `release=...`. Legacy flat stores `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` remain as a fallback for datasets that have not been republished yet.
-- Normal non-pinned cloud reads can still generate a missing store. A `read_only=True` instance never generates, deletes or overwrites anything.
+- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
+- Releases are selected through `current.json` or an explicit `release=...`. In the published bucket all 27 release roots are populated (`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is published). The code retains a legacy flat fallback for repositories whose datasets have no `current.json`.
+- For an unpublished dataset, normal non-pinned cloud reads can still generate a missing legacy store; once `current.json` exists, a missing release component raises `ReleaseNotReadyError`. A `read_only=True` instance never generates, deletes or overwrites anything.
 
 ```python
 from hydrodataset import resolve_data_path, open_dataset
@@ -91,21 +91,26 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
 
 Every cloud Zarr wrapper (`CamelsUs`, `CamelsFi`, `CamelsFr`, `Hysets`,
 `Camelsh`, `Caravan`, `Estreams`, `LamahCe`, and the other datasets listed
-under [Supported Datasets](#supported-datasets)) supports the release layout
+under [Supported Datasets](index.md#supported-datasets)) supports the release layout
 agreed in issue #34. A release is identified by an immutable, human-readable
 `release_id` (for example `2026.12.3`); software and dataset provenance live
 in `manifest.json`:
 
 ```text
-s3://<bucket>/zarr/<dataset>/
+s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── current.json
 └── releases/
-    └── 2026.12.3/
+    └── <release_id>/
         ├── manifest.json
         ├── basins.json
         ├── attributes.zarr
-        └── timeseries.zarr
+        ├── timeseries.zarr
+        └── stations.zarr          # optional (LamaH-CE)
 ```
+
+The published bucket currently has 27 release roots: `camels_us` at
+`2026.12.3`, and the other 26 published roots at `2026.12.0`. CAMELS-NZ daily
+(`camels_nz_d`) has no cloud cache yet; only hourly `camels_nz_h` is published.
 
 `current.json` stores only `{"release_id": "..."}` and is used when no explicit
 `release` is passed. Production and reproducible runs should pin the release:
@@ -187,14 +192,16 @@ mode `release_id` and `manifest` are `None`.
 
 #### Error types
 
-Read APIs distinguish the four failure modes requested in issue #34:
+Read APIs distinguish the following failure modes:
 
 | Situation | Exception |
 |---|---|
 | Station is absent from attributes/timeseries | `StationNotFoundError` |
 | Variable or source is unknown/absent | `VariableNotFoundError` |
 | Local ACL or S3 access denied | `DatasetPermissionError` |
-| Cache/release is missing or not ready | `DatasetNotReadyError` (`ReleaseNotReadyError` for release stores) |
+| No current release pointer in strict/read-only mode | `ReleaseNotFoundError` (subclass of `DatasetNotReadyError`) |
+| Selected release exists but a component is missing/not ready | `ReleaseNotReadyError` (subclass of `DatasetNotReadyError`) |
+| Other missing/not-ready caches | `DatasetNotReadyError` |
 
 `StationNotFoundError` and `VariableNotFoundError` also derive from
 `ValueError`; `DatasetPermissionError` derives from `PermissionError`; all
@@ -206,7 +213,7 @@ To publish a new release explicitly, use a writable instance with an explicit
 publish lock and records component metadata automatically:
 
 ```python
-ds = open_dataset("camels_fr", source="cloud", release="2026.12.0")
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
 ds.cache_timeseries_to_zarr()
 ds.cache_attributes_to_zarr()
 ```
@@ -221,11 +228,11 @@ rejected for a completed component.
 
 Some attribute builders derive `p_mean` from the precipitation timeseries;
 `GrdcCaravan`'s timeseries writer reads attributes. While a new release is
-being built, those cross-component reads fall back to the legacy flat store
-if the release component does not exist yet. For clean rebuilds and
-LamahCe's optional `stations.zarr`, publish `cache_timeseries_to_zarr()`
-before `cache_attributes_to_zarr()`; publish `cache_stations_to_zarr()` first
-for `LamahCe` and `cache_attributes_to_zarr()` first for `GrdcCaravan`.
+being built, those cross-component reads can fall back to a legacy flat store
+only if one still exists in the repository. The published bucket no longer has
+flat stores, so publish in the safe order: `cache_timeseries_to_zarr()` before
+`cache_attributes_to_zarr()`; for `LamahCe` publish `cache_stations_to_zarr()`
+first, and for `GrdcCaravan` publish `cache_attributes_to_zarr()` first.
 
 `manifest.json` records `dataset`, `release_id`, `upstream_version`,
 `schema_version`, `hydrodataset_version`, `aqua_fetch_version`, `git_commit`,
@@ -306,7 +313,7 @@ automatically. To keep a multi-step publication under one lock, wrap both
 calls:
 
 ```python
-ds = open_dataset("camels_fr", source="cloud", release="2026.12.0")
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
 with ds.publish_lock(ttl_seconds=3600, timeout=0):
     ds.cache_timeseries_to_zarr()
     ds.cache_attributes_to_zarr()
@@ -337,7 +344,8 @@ The base class automatically wraps its `cache_attributes_to_zarr`,
 methods: writers acquire the publish lock and install manifest/checksum
 metadata, and station listings prefer the release Zarr coordinate. Legacy
 flat Zarr paths also respect the bound prefix (`s3://<bucket>/<prefix>/zarr/...`)
-and remain the fallback when a dataset has no `current.json`.
+and remain a code-level fallback for repositories whose datasets have no
+`current.json`; they were removed from the published bucket.
 
 The CLI exposes the same `--source` switch:
 
@@ -350,30 +358,38 @@ hydrodataset info camels_us --source cloud
 
 > **Note**: `storage.s3.*` contains credentials — never commit it to a repository.
 
-!!! warning "Normal cloud reads can write to OSS"
-    Normal non-pinned cloud reads can still generate a missing Zarr store
-    (and may remove an existing prefix first); this is independent of the
-    wrapper's `download` flag. Use writable credentials for cache generation
-    or pre-build the stores. An explicit `release` is strict even without
-    `read_only=True`; combining it with `read_only=True` is recommended for
-    all read-only credentials.
+!!! warning "Non-pinned reads on unpublished datasets can write to OSS"
+    A dataset without a `current.json` can still generate a missing legacy
+    Zarr store on a normal non-pinned cloud read (and may remove an existing
+    prefix first); this is independent of the wrapper's `download` flag. Use
+    writable credentials for cache generation or pre-build the stores. An
+    explicit `release` is strict even without `read_only=True`; combining it
+    with `read_only=True` is recommended for all read-only credentials.
 
-### Current dataset versions and time scales
+### Selected dataset versions and time scales
 
-The wrappers follow the default dataset releases in aqua-fetch 1.2.1:
+The wrappers follow the default dataset releases in aqua-fetch 1.2.1. The
+table below lists representative wrappers, including the multi-scale ones; see
+the README [Supported Datasets](index.md#supported-datasets) table for all 27
+datasets.
 
-| Dataset | Version | Time scales supported by aqua-fetch |
+| Dataset | Version | Time scales |
 |---|---|---|
 | CAMELS-GB | v2 | `D`, `H` |
 | CAMELS-BR | 1.2 | `D` |
 | CAMELS-CL | 2022 | `D` |
 | CAMELS-CH | 0.9 | `D`, `H` |
 | CAMELS-COL | 2026 | `D` |
+| CAMELS-DE | 1.1 | `D`, `H` |
 | CAMELS-FI | 1.2.0 | `D` |
 | CAMELS-FR | 3.2 | `D` |
 | CAMELS-IND | 2.2 | `D` |
 | CAMELS-LUX | 2.1 | `D`, `H`, `15Min` |
 | CAMELS-NZ | release 5 | `D`, `H` |
+| CAMELS-US | v1.2 | `D` |
+| CAMELSH | 6+3+2 | `H` |
+| CAMELSH-KR | 1 | `H` |
+| LamaH-CE | 1.0 | `D`, `H` |
 | LamaHIce | 1.5 | `D`, `H` |
 
 Only `CamelsNz` currently exposes a `timestep` constructor argument in
@@ -399,8 +415,9 @@ by an older release are not automatically invalidated for every dataset:
 - datasets with versioned cache names (for example CAMELS-CH
   `camels_ch_v0.9_*` or CAMELS-NZ `camels_nz_v5_d_*`) use a new cache file
   automatically, while older caches remain on disk until removed;
-- regenerate cloud Zarr stores from the new raw data before relying on them,
-  and keep old raw/Zarr data until the new stores have been checked.
+- republish affected cloud caches under a new release id, then run
+  `verify_release()`; do not overwrite a completed release. Keep the old raw
+  data until the new release is checked.
 
 ## Exploring Available Data
 
@@ -451,7 +468,7 @@ Timeseries data includes streamflow, precipitation, temperature, etc.:
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=["01013500", "01022500"],
     t_range=["1990-01-01", "1995-12-31"],  # Start and end dates
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+    var_lst=["streamflow", "precipitation", "temperature_max", "temperature_min"]
 )
 
 print(ts_data)
@@ -576,7 +593,7 @@ import numpy as np
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:10],
     t_range=["1990-01-01", "2000-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+    var_lst=["streamflow", "precipitation", "temperature_max", "temperature_min"]
 )
 
 # Convert to numpy
@@ -644,50 +661,62 @@ ts_data = ds.read_ts_xrdataset(...)  # May take minutes
 ts_data = ds.read_ts_xrdataset(...)  # Instant!
 ```
 
-With `source="cloud"`, the same cache is stored as Zarr on OSS. Every cloud
-dataset uses the release layout
-(`s3://<bucket>/zarr/<dataset>/releases/<release_id>/`); datasets that have
-not been republished yet fall back to the legacy flat layout
-(`s3://<bucket>/zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`).
-Normal cloud reads generate a missing store automatically on first read; a
-version-pinned instance with `read_only=True` does not.
+With `source="cloud"`, analysis-ready data is stored as release-versioned Zarr
+on OSS. In the published bucket all 27 release roots are populated
+(`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat
+stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet.
+The code retains a legacy flat fallback for repositories whose datasets have
+no `current.json`; for such unpublished datasets a normal non-pinned read may
+generate a store, while a version-pinned/read-only instance does not.
 
 ### Cloud Zarr Caches
 
 When `source="cloud"`, analysis-ready data is cached as Zarr stores on the bucket:
 
 ```
-s3://<bucket>/zarr/{dataset}_timeseries.zarr
-s3://<bucket>/zarr/{dataset}_attributes.zarr
+s3://<bucket>/[prefix/]zarr/<dataset>/
+├── current.json
+└── releases/
+    └── <release_id>/
+        ├── manifest.json
+        ├── basins.json
+        ├── attributes.zarr
+        ├── timeseries.zarr
+        └── stations.zarr          # optional (LamaH-CE)
 ```
 
-They are stored with consolidated metadata (`.zmetadata`), so subsequent reads
-only fetch the chunks they need. Legacy flat stores are generated automatically
-on first read; release stores are published explicitly and selected by
+`current.json` selects the default release; an explicit `release=...` pins an
+immutable one. Release stores are created by the writers and selected by
 `release_id` (see [Versioned and strictly read-only cloud
-reads](#versioned-and-strictly-read-only-cloud-reads)).
+reads](#versioned-and-strictly-read-only-cloud-reads)). Legacy flat stores
+`zarr/{dataset}_{attributes,timeseries}.zarr` are only a code-level fallback
+for repositories whose datasets have no `current.json`; they were removed from
+the published `hydrodataset` bucket.
 
 #### The `cache_*_to_zarr` methods
 
 Every dataset reader implements two methods that build these caches from the
-raw data:
+raw data; LamaH-CE also implements a third for its stream topology:
 
 - `cache_attributes_to_zarr()` — builds the static-attribute Zarr store
 - `cache_timeseries_to_zarr()` — builds the timeseries Zarr store
+- `cache_stations_to_zarr()` — builds LamaH-CE's `stations.zarr`
 
-You normally do not call them yourself: the first cloud read generates the
-cache automatically. Manually calling them is useful for **pre-generating** a
-cache ahead of time (e.g. on a cloud VM) so that later reads never hit the
-one-off build cost:
+You normally do not call them yourself: a non-pinned first cloud read on a
+dataset without a current release generates the cache automatically. In the
+published bucket all published roots already have releases, so to refresh
+data you must publish a new immutable release id (CAMELS-NZ daily still has no
+cloud cache). Calling the writers with an explicit `release` is useful for
+**pre-generating** that release (e.g. on a cloud VM):
 
 ```python
 from hydrodataset import open_dataset
 
-ds = open_dataset("bull", source="cloud")
+ds = open_dataset("bull", source="cloud", release="2026.12.1")
 
-# Pre-generate the Zarr caches before the first read
-ds.cache_attributes_to_zarr()
+# Pre-generate the next release before it becomes current
 ds.cache_timeseries_to_zarr(batch_size=50)   # batch to bound memory
+ds.cache_attributes_to_zarr()
 ```
 
 For large datasets, `cache_timeseries_to_zarr` on several readers accepts a
@@ -706,9 +735,10 @@ For large datasets, `cache_timeseries_to_zarr` on several readers accepts a
 All other datasets (the CAMELS series, LamaH, Simbi, …) write the full
 timeseries cache in one pass and take no `batch_size` argument.
 
-Once a Zarr cache exists, `read_ts_xrdataset` / `read_attr_xrdataset` read
-directly from it — the manual `cache_*_to_zarr` call only pre-builds what the
-first read would have generated anyway.
+Once published, `read_ts_xrdataset` / `read_attr_xrdataset` read directly from
+the release selected by `current.json` (or by `release=...`). A completed
+release is never silently overwritten; publish a new release id to refresh
+the data.
 
 #### Cloud configuration
 
@@ -731,6 +761,18 @@ rm camels_us_attributes.nc
 
 # Next Python access will regenerate the cache
 ```
+
+For cloud releases, never delete or overwrite a component of a published
+release to force a rebuild. Publish a new release id instead:
+
+```python
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
+ds.cache_timeseries_to_zarr()
+ds.cache_attributes_to_zarr()
+```
+
+The new release becomes `current` only after both required components are
+published, and `ds.verify_release()` can be used to validate it.
 
 ## Best Practices
 

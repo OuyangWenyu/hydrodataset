@@ -42,15 +42,8 @@ Comprehensive static catchment attributes:
 - Human influence indicators
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow (observed)
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Snow water equivalent
-- Solar radiation
-- Humidity
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `temperature_mean`, `evapotranspiration`, `snow_water_equivalent`, `solar_radiation`, `solar_radiation_max`, `thermal_radiation`, `thermal_radiation_max`, `surface_pressure`, `u_wind_speed`, `v_wind_speed`, `volumetric_soil_water_layer1`, `volumetric_soil_water_layer4`
 
 ## Usage
 
@@ -104,7 +97,6 @@ ts_data = ds.read_ts_xrdataset(
         "temperature_mean",
         "temperature_min",
         "temperature_max",
-        "pet",
         "snow_water_equivalent"
     ]
 )
@@ -136,6 +128,12 @@ mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ### Station Connectivity Data
 
 LamaH-CE provides stream network connectivity information between gauging stations. This data is essential for hydrological routing models and understanding the river network topology.
+
+On cloud releases the connectivity table is published as the optional
+`stations.zarr` component alongside `attributes.zarr` and `timeseries.zarr`;
+`read_stations_xrdataset()` opens it from the selected release. The local flow
+below builds the NetCDF cache with `cache_stations_xrdataset()`; for cloud
+publication use `cache_stations_to_zarr()`.
 
 #### Connectivity Variables
 
@@ -175,9 +173,9 @@ print(stations)
 #   * ID          (ID) <U3 '3' '4'
 # Data variables:
 #     NEXTDOWNID  (ID) <U3 '2' '3'
-#     dist_hdn    (ID) <U18 '8.9' '12.3'
-#     elev_diff   (ID) <U5 '45.0' '32.0'
-#     strm_slope  (ID) <U19 '5.06' '2.60'
+#     dist_hdn    (ID) float64 8.9 12.3
+#     elev_diff   (ID) float64 45.0 32.0
+#     strm_slope  (ID) float64 5.06 2.6
 
 # Read all station connectivity data (no filter)
 all_stations = ds.read_stations_xrdataset()

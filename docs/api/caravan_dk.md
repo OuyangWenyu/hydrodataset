@@ -34,14 +34,8 @@ Static catchment attributes include:
 - Human impact indicators
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow (observed)
-- Precipitation (multiple sources)
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Solar radiation
-- Snow water equivalent
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `temperature_mean`, `potential_evapotranspiration`, `snow_water_equivalent`, `snow_water_equivalent_min`, `snow_water_equivalent_max`, `solar_radiation`, `solar_radiation_min`, `solar_radiation_max`, `thermal_radiation_min`, `thermal_radiation_max`, `thermal_radiation`, `surface_pressure_min`, `surface_pressure_max`, `surface_pressure`, `u_wind_speed_min`, `u_wind_speed_max`, `u_wind_speed`, `v_wind_speed_min`, `v_wind_speed_max`, `v_wind_speed`, `volumetric_soil_water_layer1_min`, `volumetric_soil_water_layer1_max`, `volumetric_soil_water_layer1`, `volumetric_soil_water_layer2_min`, `volumetric_soil_water_layer2_max`, `volumetric_soil_water_layer2`, `volumetric_soil_water_layer3_min`, `volumetric_soil_water_layer3_max`, `volumetric_soil_water_layer3`, `volumetric_soil_water_layer4_min`, `volumetric_soil_water_layer4_max`, `volumetric_soil_water_layer4`
 
 ## Usage
 
@@ -81,29 +75,16 @@ print(attributes)
 
 ### Working with Multiple Data Sources
 
-Caravan datasets often provide multiple precipitation and temperature sources:
+Some variables provide more than one source. Pass a `sources` mapping from
+standard variable name to source key:
 
 ```python
-# Compare different precipitation products
-precip_data = ds.read_ts_xrdataset(
-    gage_id_lst=basin_ids[:3],
-    t_range=["2000-01-01", "2005-12-31"],
-    var_lst=[
-        ("precipitation", "era5"),
-        ("precipitation", "mswep"),
-        ("precipitation", "chirps")
-    ]
-)
-
-# Use specific meteorological forcing
+# Use the dewpoint-based temperature series instead of the default
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=["2000-01-01", "2010-12-31"],
-    var_lst=[
-        "streamflow",
-        ("precipitation", "era5land"),
-        ("temperature_mean", "era5land")
-    ]
+    var_lst=["streamflow", "precipitation", "temperature_mean"],
+    sources={"temperature_mean": "dewpoint"},
 )
 ```
 
@@ -114,7 +95,7 @@ ts_data = ds.read_ts_xrdataset(
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:10],
     t_range=["1990-01-01", "2020-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean", "pet"]
+    var_lst=["streamflow", "precipitation", "temperature_mean", "potential_evapotranspiration"]
 )
 
 # Read basin area

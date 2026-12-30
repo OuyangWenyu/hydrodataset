@@ -95,9 +95,19 @@ camels_nz_v5_d_attributes.nc / camels_nz_v5_d_timeseries.nc
 camels_nz_v5_h_attributes.nc / camels_nz_v5_h_timeseries.nc
 ```
 
-Cloud Zarr stores use the same `d` / `h` time-step suffix. To force one time
-scale, use `timestep="D"` or `timestep="H"`; the two caches never overwrite
-each other.
+Cloud releases use timestep-specific dataset roots:
+
+```text
+s3://<bucket>/zarr/camels_nz_d/releases/<release_id>/
+s3://<bucket>/zarr/camels_nz_h/releases/<release_id>/
+```
+
+Published hourly data can be read with
+`open_dataset("camels_nz", source="cloud", timestep="H", release="2026.12.0",
+read_only=True)`. The daily dataset has no published cloud cache yet; a
+read-only daily read fails until a release under `camels_nz_d` is published.
+To force one time scale, use `timestep="D"` or `timestep="H"`; the two caches
+never overwrite each other.
 
 ## Data Sources
 

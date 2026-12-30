@@ -10,6 +10,7 @@
 - **Standardized Variables**: Common variable names across different datasets
 - **NetCDF Caching**: Fast data access through cached `.nc` files
 - **Local & Cloud Access**: Read from local disk or S3-compatible object storage (e.g. Alibaba Cloud OSS), with automatic Zarr caching in the cloud
+- **Release Versioning**: Cloud Zarr datasets are published as immutable releases with provenance manifests and checksums; `release=...` and `read_only=True` give strict, reproducible reads
 - **Multiple Data Sources**: Support for alternative data sources within datasets
 - **Unit Management**: Automatic unit handling with pint integration
 
@@ -35,6 +36,7 @@ Hourly resolution CAMELS datasets:
 
 ### Caravan Series
 Global datasets from Caravan project:
+- Caravan (Global, v0.3)
 - Caravan-DK (Denmark)
 - GRDC-Caravan (Global Runoff Data Centre)
 
@@ -47,7 +49,7 @@ Large-sample hydrological datasets:
 - BULL (Spain)
 - E-STREAMS (Europe)
 - HYSETS (North America)
-- SIMBI (Multiple regions)
+- SIMBI (Haiti)
 
 ## Quick Start
 

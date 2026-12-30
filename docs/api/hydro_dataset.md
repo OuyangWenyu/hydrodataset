@@ -43,6 +43,24 @@ Subclasses must implement these properties:
 - **`_subclass_static_definitions`**: Dictionary mapping standard static variable names to dataset-specific names and units
 - **`_dynamic_variable_mapping`**: Dictionary mapping StandardVariable constants to dataset-specific timeseries variables
 
+### Release-Aware Cloud Publishing
+
+Cloud Zarr subclasses set `_use_release_versioning = True` and forward
+`release`, `read_only`, `storage_options`, `attributes_uri` and
+`timeseries_uri` to `super().__init__`. The base class automatically wraps
+`cache_attributes_to_zarr`, `cache_timeseries_to_zarr`,
+`cache_stations_to_zarr` and `read_object_ids` so that:
+
+- writers acquire the distributed publish lock and update `manifest.json`,
+  `basins.json`, checksums and `current.json`;
+- station listings prefer the selected release's Zarr coordinate;
+- completed releases are immutable, while incomplete releases can be resumed.
+
+Useful optional class attributes are `_dataset_id` (defaults to the module
+name), `_upstream_version`, `_release_uri_suffix` when the raw dataset URI is
+not the storage root, and `_cloud_timeseries_zarr_name` when the local
+timeseries filename is a glob pattern.
+
 ## Usage Pattern
 
 ### Creating a New Dataset Class

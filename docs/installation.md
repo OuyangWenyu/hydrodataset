@@ -231,8 +231,9 @@ After upgrading:
 1. Delete local `*_attributes.nc` / `*_timeseries.nc` caches for affected
    datasets, or use the new versioned filenames where provided. Old caches
    may otherwise contain old feature names, units or values.
-2. Regenerate and verify any cloud Zarr stores from the new raw data before
-   relying on them.
+2. Republish cloud Zarr caches under a new release id for the new raw data;
+   do not overwrite a completed release, and run `verify_release()` after
+   publishing.
 3. Check `CamelsNz`: the default time step is now daily (`D`). Pass
    `timestep="H"` explicitly for hourly data.
 

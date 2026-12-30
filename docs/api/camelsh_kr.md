@@ -30,13 +30,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Hourly timeseries variables available:
-- Streamflow (hourly)
-- Precipitation (hourly)
-- Temperature
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `water_level`, `precipitation`, `temperature_mean`, `snow_depth`, `snow_cover`, `potential_evapotranspiration`, `u_wind_speed`, `v_wind_speed`, `wind_speed`, `wind_dir`, `surface_pressure`
 
 ## Usage
 

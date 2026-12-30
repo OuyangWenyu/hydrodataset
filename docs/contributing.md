@@ -99,5 +99,5 @@ Before you submit a pull request, check that it meets these guidelines:
     the feature to the list in README.md.
 3.  The pull request should work for Python 3.10 and above (see
     `pyproject.toml` `requires-python`). Check
-    <https://github.com/OuyangWenyu/hydrodataset/pull_requests> and make sure
+    <https://github.com/OuyangWenyu/hydrodataset/pulls> and make sure
     that the tests pass for the supported Python versions.

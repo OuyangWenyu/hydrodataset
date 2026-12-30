@@ -42,15 +42,8 @@ Comprehensive static catchment attributes:
 - Human influence indicators
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow (observed)
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Snow water equivalent
-- Solar radiation
-- Humidity
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_min`, `temperature_max`, `temperature_mean`, `potential_evapotranspiration`, `evapotranspiration`, `u_wind_speed`, `v_wind_speed`, `wind_speed`, `wind_dir`, `snow_water_equivalent`, `solar_radiation`, `solar_radiation_max`, `thermal_radiation`, `thermal_radiation_max`, `surface_pressure`, `volumetric_soil_water_layer1`, `volumetric_soil_water_layer4`, `relative_humidity`, `specific_humidity`, `ground_heat_flux`, `snow_sublimation`, `soil_moisture`
 
 ## Usage
 
@@ -104,7 +97,7 @@ ts_data = ds.read_ts_xrdataset(
         "temperature_mean",
         "temperature_min",
         "temperature_max",
-        "pet",
+        "potential_evapotranspiration",
         "snow_water_equivalent"
     ]
 )

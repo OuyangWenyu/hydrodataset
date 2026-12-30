@@ -22,13 +22,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available (varies by dataset):
-- Streamflow
-- Precipitation
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `daylight_duration`, `solar_radiation`, `solar_radiation_daylight`, `snow_water_equivalent`, `vapor_pressure`, `potential_evapotranspiration`, `evapotranspiration`
 
 ### Daymet vapor pressure
 
@@ -160,7 +155,7 @@ print(attributes)
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:10],
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+    var_lst=["streamflow", "precipitation", "temperature_max", "temperature_min"]
 )
 
 # Read basin area
@@ -172,17 +167,13 @@ mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 
 ## Data Sources
 
-The dataset supports multiple data sources for certain variables. Check the class documentation for available sources and use tuple notation to specify:
+Each standardized variable has a single default source, so no `sources` override is needed:
 
 ```python
-# Request specific data source
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify ERA5-Land source
-        "streamflow"  # Use default source
-    ]
+    var_lst=['streamflow', 'precipitation'],
 )
 ```
 

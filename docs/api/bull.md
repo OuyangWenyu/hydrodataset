@@ -22,12 +22,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow
-- Precipitation  
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- And additional variables depending on the dataset
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_max`, `temperature_min`, `temperature_mean`, `potential_evapotranspiration`, `evaporation`, `snow_water_equivalent`, `snow_water_equivalent_min`, `snow_water_equivalent_max`, `solar_radiation`, `solar_radiation_min`, `solar_radiation_max`, `thermal_radiation`, `thermal_radiation_min`, `thermal_radiation_max`, `surface_pressure`, `surface_pressure_min`, `surface_pressure_max`, `u_wind_speed`, `u_wind_speed_min`, `u_wind_speed_max`, `v_wind_speed`, `v_wind_speed_min`, `v_wind_speed_max`, `volumetric_soil_water_layer1`, `volumetric_soil_water_layer1_min`, `volumetric_soil_water_layer1_max`, `volumetric_soil_water_layer2`, `volumetric_soil_water_layer2_min`, `volumetric_soil_water_layer2_max`, `volumetric_soil_water_layer3`, `volumetric_soil_water_layer3_min`, `volumetric_soil_water_layer3_max`, `volumetric_soil_water_layer4`, `volumetric_soil_water_layer4_min`, `volumetric_soil_water_layer4_max`
 
 ## Usage
 
@@ -85,21 +81,21 @@ areas = ds.read_area(gage_id_lst=basin_ids[:10])
 mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ```
 
-### Working with Multiple Data Sources
+## Data Sources
 
-If the dataset provides multiple sources for variables:
+Some standardized variables have multiple sources. Pass a `sources` mapping from standard variable name to source key; for example:
 
 ```python
-# Request specific data source
+# Request precipitation from the 'aemet' source (other keys: 'bull', 'era5land', 'emo1arc')
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
-    t_range=["1990-01-01", "2000-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify source
-        "streamflow"  # Use default source
-    ]
+    t_range=["1990-01-01", "1995-12-31"],
+    var_lst=['precipitation', 'streamflow', 'temperature_mean'],
+    sources={'precipitation': 'aemet'},
 )
 ```
+
+Variables without an entry in `sources` use their default source. See `ds.available_dynamic_features` / the class documentation for all source keys.
 
 ## API Reference
 

@@ -143,6 +143,8 @@ xr.open_dataset(
 | `scripts/bench_read_speed.py` | CAMELS-US | 当前正式接口的批量/全量读取测速 | `read_*_xrdataset(...).load()` 端到端计时 |
 | `scripts/bench_camelsh_read.py` | CAMELSH | 当前正式接口的可调批量读取测速 | `read_*_xrdataset(...).load()` 端到端计时 |
 
+> 说明：`bench_cloud.py` 和 `bench_camelsh_cloud.py` 的 `cloud-zarr` 模式仍使用发布前的扁平 Zarr 路径（如 `zarr/camels_us_*.zarr`、`zarr/camelsh_*.zarr`）。这些扁平 store 已从当前云端移除，release 布局下请使用 `bench_read_speed.py` / `bench_camelsh_read.py` 的正式接口模式。
+
 ### 6.1 `bench_cloud.py`
 
 该脚本来自 Git 历史中的 CAMELS-US 对比脚本，现已改为从 `~/hydro_setting.yml` 读取 OSS 配置，同时保留环境变量覆盖。

@@ -183,7 +183,9 @@ Due to the large dataset size (>30GB), Caravan uses a batched caching approach:
 - Size: ~100 MB
 
 **Timeseries Cache**: Multiple batch files per region
-- Files: `caravan_{region}_timeseries_batch_{start_id}_{end_id}.nc`
+- Files: `caravan_{region_data_name}_timeseries_batch_{start_id}_{end_id}.nc`
+  (for example `caravan_camels_timeseries_batch_...` for US; `region_data_name`
+  is the internal region name, not the `region="US"` label)
 - Contains: Timeseries data for batches of ~100 basins
 - Total size: ~30 GB (all regions)
 

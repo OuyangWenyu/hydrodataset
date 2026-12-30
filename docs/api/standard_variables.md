@@ -11,7 +11,9 @@ Different hydrological datasets use various naming conventions for the same vari
 - CAMELS-AUS might use "solarrad_AWAP" for solar radiation
 - CARAVAN might use "temperature_2m_mean" for mean temperature
 
-StandardVariable provides a unified naming system so users can request `StandardVariable.TEMPERATURE_MEAN` regardless of the underlying dataset.
+StandardVariable provides a unified naming system so users can request
+`StandardVariable.TEMPERATURE_MEAN` when the underlying dataset provides a
+mapping for it.
 
 ## Variable Categories
 
@@ -110,7 +112,8 @@ timeseries = ds.read_ts_xrdataset(
     var_lst=[
         StandardVariable.STREAMFLOW,
         StandardVariable.PRECIPITATION,
-        StandardVariable.TEMPERATURE_MEAN
+        StandardVariable.TEMPERATURE_MAX,
+        StandardVariable.TEMPERATURE_MIN,
     ]
 )
 ```
@@ -124,23 +127,23 @@ You can also use lowercase string versions of the standard variable names:
 timeseries = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids,
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+    var_lst=["streamflow", "precipitation", "temperature_max", "temperature_min"]
 )
 ```
 
 ### Multiple Data Sources
 
-Some datasets provide the same variable from multiple sources. You can specify the source:
+Some datasets provide the same variable from multiple sources. Pass a
+`sources` mapping from standard variable name to source key:
 
 ```python
-# Request precipitation from ERA5-Land source instead of default
+# Request precipitation from ERA5-Land instead of the dataset default
+# (for example, CAMELS-BR supports era5land, mswep, cpc, chirps, brdwgd)
 timeseries = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids,
     t_range=["1990-01-01", "1995-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify source
-        "streamflow"  # Use default source
-    ]
+    var_lst=["precipitation", "streamflow"],
+    sources={"precipitation": "era5land"},
 )
 ```
 

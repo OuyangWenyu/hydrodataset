@@ -2,7 +2,9 @@
 
 ## Overview
 
-**E-STREAMS** is a hydrological dataset for Europe. European dataset providing streamflow data across multiple European countries with standardized processing.
+**E-STREAMS** is a hydrological dataset for Europe, providing
+hydrometeorological timeseries across multiple European countries with
+standardized processing.
 
 ## Dataset Information
 
@@ -22,12 +24,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Timeseries variables available:
-- Streamflow
-- Precipitation  
-- Temperature (min, max, mean)
-- Potential evapotranspiration
-- And additional variables depending on the dataset
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`precipitation`, `temperature_mean`, `temperature_min`, `temperature_max`, `surface_pressure`, `relative_humidity`, `wind_speed`, `solar_radiation`, `potential_evapotranspiration`
 
 ## Usage
 
@@ -56,7 +54,7 @@ print(f"Default time range: {ds.default_t_range}")
 timeseries = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
     t_range=ds.default_t_range,
-    var_lst=["streamflow", "precipitation"]
+    var_lst=["precipitation", "temperature_mean"]
 )
 print(timeseries)
 
@@ -75,7 +73,7 @@ print(attributes)
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:10],
     t_range=["1990-01-01", "2020-12-31"],
-    var_lst=["streamflow", "precipitation", "temperature_mean"]
+    var_lst=["precipitation", "temperature_mean", "potential_evapotranspiration"]
 )
 
 # Read basin area
@@ -85,19 +83,15 @@ areas = ds.read_area(gage_id_lst=basin_ids[:10])
 mean_precip = ds.read_mean_prcp(gage_id_lst=basin_ids[:10])
 ```
 
-### Working with Multiple Data Sources
+## Data Sources
 
-If the dataset provides multiple sources for variables:
+Each standardized variable has a single default source, so no `sources` override is needed:
 
 ```python
-# Request specific data source
 ts_data = ds.read_ts_xrdataset(
     gage_id_lst=basin_ids[:5],
-    t_range=["1990-01-01", "2000-12-31"],
-    var_lst=[
-        ("precipitation", "era5land"),  # Specify source
-        "streamflow"  # Use default source
-    ]
+    t_range=["1990-01-01", "1995-12-31"],
+    var_lst=['precipitation', 'temperature_mean'],
 )
 ```
 

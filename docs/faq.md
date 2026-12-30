@@ -25,6 +25,9 @@ The `hydro_setting.yml` file should be placed in your **home directory** (`~/hyd
 - **Windows**: `C:\Users\YourUsername\hydro_setting.yml`
 - **Linux/Mac**: `/home/username/hydro_setting.yml` or `~/hydro_setting.yml`
 
+A project-level `.hydro_setting.yml` in the project root is also supported and
+overrides user-level settings.
+
 ### What should be in `hydro_setting.yml`?
 
 ```yaml
@@ -115,8 +118,9 @@ Yes, when the dataset version or feature schema changed. Old caches are not
 invalidated automatically for every dataset, so they can silently return old
 feature names, units, values, or time ranges. Delete the relevant local
 `*_attributes.nc` and `*_timeseries.nc` caches after upgrading, or use the
-versioned filenames introduced for updated datasets. Cloud Zarr stores must be
-regenerated from the new raw data as well.
+versioned filenames introduced for updated datasets. Cloud Zarr caches must be
+republished under a new release id from the new raw data; do not overwrite a
+completed release, and run `verify_release()` after publishing.
 
 ## Cloud Access
 
@@ -138,26 +142,28 @@ hydrodataset resolve camels_us --source cloud
 
 ### Where are the cloud Zarr caches stored?
 
-With `source="cloud"`, analysis-ready data is cached as Zarr stores on the bucket:
+With `source="cloud"`, analysis-ready data is cached as release-versioned Zarr
+stores on the bucket:
 
 ```
-s3://<bucket>/[prefix/]zarr/{dataset}_timeseries.zarr
-s3://<bucket>/[prefix/]zarr/{dataset}_attributes.zarr
+s3://<bucket>/[prefix/]zarr/<dataset>/
+├── current.json
+└── releases/<release_id>/
+    ├── attributes.zarr
+    ├── timeseries.zarr
+    ├── stations.zarr        # optional, LamaH-CE
+    ├── manifest.json
+    └── basins.json
 ```
 
-Every cloud Zarr dataset uses the release-aware layout:
-
-```
-s3://<bucket>/zarr/<dataset>/releases/<release_id>/attributes.zarr
-s3://<bucket>/zarr/<dataset>/releases/<release_id>/timeseries.zarr
-s3://<bucket>/zarr/<dataset>/releases/<release_id>/manifest.json
-s3://<bucket>/zarr/<dataset>/current.json
-```
-
-Legacy flat stores use consolidated metadata (`.zmetadata`). The versioned
-release layout records provenance in `manifest.json` and is selected with
-`release=...` or `current.json`; legacy flat stores remain the fallback when
-a dataset has no `current.json` yet.
+The release layout records provenance and full object-tree checksums in
+`manifest.json` and is selected with `release=...` or `current.json`. Legacy
+flat stores (`zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`) remain
+a code-level fallback only when a dataset has no `current.json` yet. In the
+published `hydrodataset` bucket, legacy flat stores were removed and 27 release
+roots are available (`camels_us` at `2026.12.3`, the other 26 at `2026.12.0`);
+CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly
+`camels_nz_h` is published).
 
 ### Can I use cloud reads with a read-only OSS account?
 
@@ -180,9 +186,11 @@ permission and readiness failures raise `StationNotFoundError`,
 `VariableNotFoundError`, `DatasetPermissionError` and
 `DatasetNotReadyError` respectively.
 
-All cloud Zarr readers expose `release` and `read_only`. Without an explicit
-release or `read_only=True`, a normal cloud read can still generate a missing
-store, so use writable credentials for cache generation or pre-build it.
+All cloud Zarr readers expose `release` and `read_only`. For a dataset without
+a `current.json`, a normal non-pinned read can still generate a missing legacy
+store; once `current.json` exists, a missing release component is an error
+rather than an implicit regeneration. Use writable credentials when publishing
+or pre-build the store.
 
 ### How do I verify a release wasn't altered?
 
@@ -214,7 +222,10 @@ no publisher is still running.
 
 ### The first cloud read is slow. Is this normal?
 
-Yes. The first read has to fetch metadata and data chunks from OSS and may generate the Zarr cache. Subsequent reads are fast because only the needed chunks are downloaded.
+Published releases are pre-built, so a read does not regenerate the cache; the
+first read still fetches metadata and needed data chunks from OSS, which can
+take longer than later reads. Only a dataset without a release pointer may
+generate a legacy Zarr cache on a non-pinned first read.
 
 ## Usage & Examples
 

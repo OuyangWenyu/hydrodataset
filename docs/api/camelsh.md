@@ -30,13 +30,8 @@ Static catchment attributes include:
 - Climate indices
 
 ### Dynamic Variables
-Hourly timeseries variables available:
-- Streamflow (hourly)
-- Precipitation (hourly)
-- Temperature
-- Potential evapotranspiration
-- Solar radiation
-- And more...
+Standardized dynamic variables available (see `ds.available_dynamic_features`):
+`streamflow`, `precipitation`, `temperature_mean`, `longwave_solar_radiation`, `solar_radiation`, `potential_evapotranspiration`, `surface_pressure`, `u_wind_speed`, `v_wind_speed`, `relative_humidity`, `water_level`, `cape`, `crainf_frac`
 
 **Unit note:** hourly NLDAS `PotEvap` is served as `pet_mm` in `mm/h`
 (`kg/m^2` per hourly step is numerically equivalent to mm water depth per

@@ -49,8 +49,11 @@
     lock and install `manifest.json` / component checksums, and station
     listings read the published `basins` coordinate. All constructors accept
     `release`, `read_only`, `storage_options`, `attributes_uri` and
-    `timeseries_uri`. Datasets without a `current.json` keep reading their
-    legacy flat Zarr stores.
+    `timeseries_uri`. Datasets without a `current.json` retain a code-level
+    fallback to their legacy flat Zarr stores; the published bucket has since
+    been migrated to release stores (CAMELS-US `2026.12.3`, the other 26
+    published roots `2026.12.0`), and its legacy flat stores were removed.
+    CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet.
 -   Added an optional `stations.zarr` release component for LamaH-CE stream
     topology (`stations` in `manifest.json`, checksums and
     `verify_release()`), and fixed LamaH-CE attributes to share the 859
@@ -145,14 +148,15 @@
 -   Versioned cache filenames were added for several updated datasets
     (CAMELS-BR, CAMELS-CH, CAMELS-CL, CAMELS-COL, CAMELS-FI, CAMELS-FR,
     CAMELS-LUX, CAMELS-NZ) so stale caches from previous dataset releases are not
-    silently reused. Delete old local caches and regenerate cloud Zarr
-    stores when upgrading.
--   Documented that cloud reads are not strictly read-only yet: missing or
-    invalid Zarr groups can be created (and an existing prefix deleted)
-    during a normal read. A read-only, version-pinned cloud API is tracked
-    separately in issue #34.
+    silently reused. Delete old local caches and republish cloud Zarr stores
+    under a new release id when upgrading; a completed release must not be
+    overwritten.
+-   Normal non-pinned cloud reads on a dataset without a release pointer may
+    still create (or delete and rebuild) a legacy flat Zarr store. An explicit
+    `release=...` is a strict read and never generates or deletes data; use
+    `read_only=True` for read-only credentials.
 
-## v0.2.5 (dev)
+## v0.3.1 (dev)
 
 Unreleased; see the entries above for changes accumulated since the last
 published release.
