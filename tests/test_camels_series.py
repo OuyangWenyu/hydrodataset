@@ -643,6 +643,11 @@ def test_read_camels_pe_cloud_object_ids(monkeypatch):
     opened = []
 
     class FakeFs:
+        def exists(self, path):
+            # Release-aware reads probe current.json before falling back to
+            # raw object listings.
+            return False
+
         def open(self, path):
             opened.append(path)
             assert (

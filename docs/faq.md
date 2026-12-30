@@ -145,22 +145,23 @@ s3://<bucket>/[prefix/]zarr/{dataset}_timeseries.zarr
 s3://<bucket>/[prefix/]zarr/{dataset}_attributes.zarr
 ```
 
-CAMELS-US uses the release-aware layout instead:
+Every cloud Zarr dataset uses the release-aware layout:
 
 ```
-s3://<bucket>/zarr/camels_us/releases/<release_id>/attributes.zarr
-s3://<bucket>/zarr/camels_us/releases/<release_id>/timeseries.zarr
-s3://<bucket>/zarr/camels_us/releases/<release_id>/manifest.json
-s3://<bucket>/zarr/camels_us/current.json
+s3://<bucket>/zarr/<dataset>/releases/<release_id>/attributes.zarr
+s3://<bucket>/zarr/<dataset>/releases/<release_id>/timeseries.zarr
+s3://<bucket>/zarr/<dataset>/releases/<release_id>/manifest.json
+s3://<bucket>/zarr/<dataset>/current.json
 ```
 
 Legacy flat stores use consolidated metadata (`.zmetadata`). The versioned
 release layout records provenance in `manifest.json` and is selected with
-`release=...` or `current.json`.
+`release=...` or `current.json`; legacy flat stores remain the fallback when
+a dataset has no `current.json` yet.
 
 ### Can I use cloud reads with a read-only OSS account?
 
-For CAMELS-US, use an explicit release and `read_only=True`:
+Use an explicit release and `read_only=True`:
 
 ```python
 ds = open_dataset(
@@ -179,15 +180,16 @@ permission and readiness failures raise `StationNotFoundError`,
 `VariableNotFoundError`, `DatasetPermissionError` and
 `DatasetNotReadyError` respectively.
 
-Other readers are not yet release-aware and do not expose `read_only`/`release`
-options: their normal cloud reads can still generate a missing flat Zarr store,
-so use writable credentials for cache generation or pre-build those stores.
+All cloud Zarr readers expose `release` and `read_only`. Without an explicit
+release or `read_only=True`, a normal cloud read can still generate a missing
+store, so use writable credentials for cache generation or pre-build it.
 
-### How do I verify a CAMELS-US release wasn't altered?
+### How do I verify a release wasn't altered?
 
 New releases carry a full `sha256-tree-v1` checksum for every object in both
 Zarr stores, with per-object sidecars (`checksums.attributes.json`,
-`checksums.timeseries.json`). Verify explicitly with:
+`checksums.timeseries.json`; LamaH-CE also has `checksums.stations.json`).
+Verify explicitly with:
 
 ```python
 ds = open_dataset(

@@ -161,6 +161,9 @@ class CamelsUs(HydroDataset):
     _dataset_id = "camels_us"
     _upstream_version = "v1.2"
     _zarr_schema_version = 2
+    # CAMELS-US has a custom release-aware read_object_ids implementation
+    # (including its station exclusions); do not auto-wrap it.
+    _release_object_ids_handled = True
 
     def __init__(
         self,

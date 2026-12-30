@@ -42,6 +42,10 @@ under `vp_hpa`, rebuild the cache from the original text files.
 
 ### Versioned cloud reads
 
+The same `release`, `read_only`, `uri`, `attributes_uri` / `timeseries_uri`,
+and `verify_release()` API is available on every cloud Zarr dataset wrapper;
+`camels_us` is used as the example here.
+
 ```python
 from hydrodataset import open_dataset
 
@@ -93,9 +97,9 @@ report = ds.verify_release()
 assert report["verified"]
 ```
 
-`verify_release()` recomputes the full Zarr object-tree checksum for both
-components and checks their sidecars, `basins.json`, and the manifest; a
-mismatch raises `ReleaseIntegrityError`.
+`verify_release()` recomputes the full Zarr object-tree checksum for the
+published components and checks their sidecars, `basins.json`, and the
+manifest; a mismatch raises `ReleaseIntegrityError`.
 
 Publishers can hold one lock across both cache writers:
 
@@ -113,7 +117,7 @@ atomic conditional object creation. `force_unlock_release()` is available for
 manual stale-lock recovery.
 
 The release layout and manifest/current-pointer scheme are described in
-[Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-camels-us-cloud-reads).
+[Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-cloud-reads).
 
 ### Basic Usage
 

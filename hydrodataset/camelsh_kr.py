@@ -11,6 +11,7 @@ from aqua_fetch import CAMELS_SK
 
 class CamelshKr(HydroDataset):
 
+    _use_release_versioning = True
     # AquaFetch CAMELS_SK.dyn_map only renames streamflow -> q_cms_obs;
     # all other dynamic_features keep their original CSV column names.
     # Keep the zarr layout identical to AquaFetch's _read_stn_dyn output.
@@ -66,6 +67,12 @@ class CamelshKr(HydroDataset):
         region: Optional[str] = None,
         download: bool = False,
         cache_path: Optional[str] = None,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
         """Initialize CAMELSH_KR dataset.
 
@@ -75,7 +82,15 @@ class CamelshKr(HydroDataset):
             download: Whether to download data automatically (default: False)
             cache_path: Path to the cache directory
         """
-        super().__init__(uri, cache_path=cache_path)
+        super().__init__(
+            uri,
+            cache_path=cache_path,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):

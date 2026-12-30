@@ -13,7 +13,7 @@
 -   Read methods now raise `StationNotFoundError` instead of silently skipping
     missing stations. `VariableNotFoundError`, `DatasetPermissionError` and
     `DatasetNotReadyError` complete the read-error taxonomy.
--   An explicit CAMELS-US `release` is now a strict read: missing stores raise
+-   An explicit cloud `release` is now a strict read: missing stores raise
     `ReleaseNotReadyError` even when `read_only=True` is omitted. Explicit
     `attributes_uri` / `timeseries_uri` cannot be combined with `release`.
 -   Legacy flat Zarr paths now include the bound `storage.s3.prefix` (or the
@@ -42,6 +42,19 @@
     station ids from the Zarr coordinate and never generates, deletes or
     overwrites data. The manifest records upstream/schema/hydrodataset/
     aqua-fetch versions, git state and timestamps.
+-   Release versioning is now enabled for every cloud Zarr dataset wrapper
+    (`_use_release_versioning = True`), not only CAMELS-US. The base class
+    automatically wraps `cache_attributes_to_zarr`, `cache_timeseries_to_zarr`,
+    `cache_stations_to_zarr` and `read_object_ids` so writers take the publish
+    lock and install `manifest.json` / component checksums, and station
+    listings read the published `basins` coordinate. All constructors accept
+    `release`, `read_only`, `storage_options`, `attributes_uri` and
+    `timeseries_uri`. Datasets without a `current.json` keep reading their
+    legacy flat Zarr stores.
+-   Added an optional `stations.zarr` release component for LamaH-CE stream
+    topology (`stations` in `manifest.json`, checksums and
+    `verify_release()`), and fixed LamaH-CE attributes to share the 859
+    timeseries stations instead of the 882-row raw attribute index.
 -   Instance-level cloud binding: `open_dataset(..., uri="s3://bucket/prefix")`
     binds the release layout to that root, `storage_options` can override
     bucket/prefix and now forwards all connection options to both s3fs and
@@ -57,7 +70,7 @@
     `ReleaseIntegrityError` on mismatch.
 -   Published release components are protected against overwrite; re-running
     `cache_*_to_zarr()` on an existing component raises `ReleaseError`.
--   CAMELS-US publication uses a lease-based distributed lock at
+-   Cloud release publication uses a lease-based distributed lock at
     `releases/<id>/publish.lock.json`, created with an atomic conditional PUT
     (S3/MinIO `If-None-Match`, Aliyun OSS `x-oss-forbid-overwrite`).
     `ds.publish_lock(...)`, `cache_*_to_zarr()` auto-locking and

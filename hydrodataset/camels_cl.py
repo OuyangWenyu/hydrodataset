@@ -31,6 +31,8 @@ class CamelsCl(HydroDataset):
         ds_description: Dictionary containing dataset file paths
     """
 
+    _use_release_versioning = True
+
     # (folder/file_rel_path, zarr_var_name) –?wide-format TXT per variable
     _DATA_REL = "CAMELS_CL/CAMELS_CL_v202201/CAMELS_CL_v202201"
     _FILE_MAP = [
@@ -47,9 +49,25 @@ class CamelsCl(HydroDataset):
     ]
 
     def __init__(
-        self, uri: str, region: Optional[str] = None, download: bool = False
+        self,
+        uri: str,
+        region: Optional[str] = None,
+        download: bool = False,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
-        super().__init__(uri)
+        super().__init__(
+            uri,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):

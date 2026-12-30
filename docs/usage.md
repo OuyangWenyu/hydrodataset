@@ -66,9 +66,9 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- Release-aware readers (currently `CamelsUs`, the first milestone of issue #34) publish immutable releases under `s3://<bucket>/zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer.
-- Other readers still use the legacy flat stores `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` (with consolidated metadata).
-- Legacy cloud reads generate a missing Zarr store automatically on first read. A `read_only=True` instance never generates, deletes or overwrites anything.
+- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a `current.json` pointer. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
+- Releases are selected through `current.json` or an explicit `release=...`. Legacy flat stores `s3://<bucket>/zarr/{dataset}_timeseries.zarr` and `..._attributes.zarr` remain as a fallback for datasets that have not been republished yet.
+- Normal non-pinned cloud reads can still generate a missing store. A `read_only=True` instance never generates, deletes or overwrites anything.
 
 ```python
 from hydrodataset import resolve_data_path, open_dataset
@@ -87,14 +87,17 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
 )
 ```
 
-### Versioned and strictly read-only CAMELS-US cloud reads
+### Versioned and strictly read-only cloud reads
 
-CAMELS-US supports the release layout agreed in issue #34. A release is
-identified by an immutable, human-readable `release_id` (for example
-`2026.12.3`); software and dataset provenance live in `manifest.json`:
+Every cloud Zarr wrapper (`CamelsUs`, `CamelsFi`, `CamelsFr`, `Hysets`,
+`Camelsh`, `Caravan`, `Estreams`, `LamahCe`, and the other datasets listed
+under [Supported Datasets](#supported-datasets)) supports the release layout
+agreed in issue #34. A release is identified by an immutable, human-readable
+`release_id` (for example `2026.12.3`); software and dataset provenance live
+in `manifest.json`:
 
 ```text
-s3://<bucket>/zarr/camels_us/
+s3://<bucket>/zarr/<dataset>/
 ├── current.json
 └── releases/
     └── 2026.12.3/
@@ -137,8 +140,7 @@ needed.
 
 For release-aware readers, the instance `uri` itself binds the bucket and
 prefix used by the release layout. Pass `uri=...` to `open_dataset` (or
-construct `CamelsUs("s3://bucket/prefix")` directly) to avoid the global
-`storage.s3` location:
+construct a reader directly) to avoid the global `storage.s3` location:
 
 ```python
 ds = open_dataset(
@@ -200,26 +202,34 @@ derive from `HydroDatasetError`. Missing stations are an error by default
 instead of being silently skipped.
 
 To publish a new release explicitly, use a writable instance with an explicit
-`release` value:
+`release` value. Every release-aware `cache_*_to_zarr()` call acquires the
+publish lock and records component metadata automatically:
 
 ```python
-ds = open_dataset("camels_us", source="cloud", release="2026.12.4")
-with ds.publish_lock():
-    ds.cache_attributes_to_zarr()
-    ds.cache_timeseries_to_zarr()
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.0")
+ds.cache_timeseries_to_zarr()
+ds.cache_attributes_to_zarr()
 ```
 
-A release is immutable once a component exists: re-running either
-`cache_*_to_zarr()` against an already-published release raises `ReleaseError`.
-Publish a new release id (for example `2026.12.4`) instead. Completing a
-half-built release is still possible by writing only the missing component.
-An explicit `release` makes reads strict, but the explicit
-`cache_*_to_zarr()` call is still the publisher action; it runs only on a
-writable instance and is rejected for an existing component.
+A completed release is immutable: re-running either `cache_*_to_zarr()`
+against an already-published release raises `ReleaseError`. Publish a new
+release id (for example `2026.12.1`) instead. An incomplete, unpublished
+release can still be resumed after an interrupted writer run. An explicit
+`release` makes reads strict, but the explicit `cache_*_to_zarr()` call is
+still the publisher action; it runs only on a writable instance and is
+rejected for a completed component.
+
+Some attribute builders derive `p_mean` from the precipitation timeseries;
+`GrdcCaravan`'s timeseries writer reads attributes. While a new release is
+being built, those cross-component reads fall back to the legacy flat store
+if the release component does not exist yet. For clean rebuilds and
+LamahCe's optional `stations.zarr`, publish `cache_timeseries_to_zarr()`
+before `cache_attributes_to_zarr()`; publish `cache_stations_to_zarr()` first
+for `LamahCe` and `cache_attributes_to_zarr()` first for `GrdcCaravan`.
 
 `manifest.json` records `dataset`, `release_id`, `upstream_version`,
 `schema_version`, `hydrodataset_version`, `aqua_fetch_version`, `git_commit`,
-`git_dirty`, `git_source`, `created_at`, `attributes`, `timeseries`,
+`git_dirty`, `git_source`, `created_at`, `attributes`, `timeseries`, `stations`,
 `basin_index`, `basin_count`, `variables`, `time_axis` and `checksum`.
 `variables` lists each stored variable's dtype, dimensions, units,
 standard names and source entries, plus missing-value count/fraction and the
@@ -296,10 +306,10 @@ automatically. To keep a multi-step publication under one lock, wrap both
 calls:
 
 ```python
-ds = open_dataset("camels_us", source="cloud", release="2026.12.4")
+ds = open_dataset("camels_fr", source="cloud", release="2026.12.0")
 with ds.publish_lock(ttl_seconds=3600, timeout=0):
-    ds.cache_attributes_to_zarr()
     ds.cache_timeseries_to_zarr()
+    ds.cache_attributes_to_zarr()
 ```
 
 - `timeout` controls how long to wait for an existing lock; `0` fails fast.
@@ -311,7 +321,7 @@ with ds.publish_lock(ttl_seconds=3600, timeout=0):
 ds.force_unlock_release("2026.12.4")
 ```
 
-- `publish_lock` is only for release-aware cloud readers (`CamelsUs`). Readers
+- `publish_lock` is available for every release-aware cloud reader. Readers
   do not acquire the lock. Normal single-publisher workflows are safe without
   manual lock handling because the cache writers acquire it themselves.
 
@@ -321,12 +331,13 @@ The release helpers live in `hydrodataset.configs.release`. The base
 `HydroDataset` exposes `release_id` and `manifest` properties and accepts
 `release`, `read_only` and optional `storage_options` (S3 connection/bucket
 settings), `uri` binding and explicit `attributes_uri` / `timeseries_uri`
-locations. `CamelsUs` is the first wrapper enabling this layout; its
-`cache_*_to_zarr` methods update `manifest.json` and `current.json`. Other
-wrappers retain the legacy flat layout until migrated; they support
-`read_only=True`, but not release selection or explicit component locations.
-Legacy flat Zarr paths now also respect the bound prefix
-(`s3://<bucket>/<prefix>/zarr/...`).
+locations. Every cloud Zarr wrapper sets `_use_release_versioning = True`.
+The base class automatically wraps its `cache_attributes_to_zarr`,
+`cache_timeseries_to_zarr`, `cache_stations_to_zarr` and `read_object_ids`
+methods: writers acquire the publish lock and install manifest/checksum
+metadata, and station listings prefer the release Zarr coordinate. Legacy
+flat Zarr paths also respect the bound prefix (`s3://<bucket>/<prefix>/zarr/...`)
+and remain the fallback when a dataset has no `current.json`.
 
 The CLI exposes the same `--source` switch:
 
@@ -339,15 +350,13 @@ hydrodataset info camels_us --source cloud
 
 > **Note**: `storage.s3.*` contains credentials — never commit it to a repository.
 
-!!! warning "Legacy cloud reads can write to OSS"
-    For readers that are not release-aware, normal cloud reads can still
-    generate a missing flat Zarr store (and may remove an existing prefix
-    first); this is independent of the wrapper's `download` flag. Those
-    wrappers do not yet expose `read_only`/`release`, so use writable
-    credentials for cache generation or pre-build the stores. CAMELS-US is
-    the release-aware read-only entry: an explicit `release` is strict even
-    without `read_only=True`; combining it with `read_only=True` is
-    recommended for all read-only credentials.
+!!! warning "Normal cloud reads can write to OSS"
+    Normal non-pinned cloud reads can still generate a missing Zarr store
+    (and may remove an existing prefix first); this is independent of the
+    wrapper's `download` flag. Use writable credentials for cache generation
+    or pre-build the stores. An explicit `release` is strict even without
+    `read_only=True`; combining it with `read_only=True` is recommended for
+    all read-only credentials.
 
 ### Current dataset versions and time scales
 
@@ -635,12 +644,13 @@ ts_data = ds.read_ts_xrdataset(...)  # May take minutes
 ts_data = ds.read_ts_xrdataset(...)  # Instant!
 ```
 
-With `source="cloud"`, the same cache is stored as Zarr on OSS. CAMELS-US uses
-the release layout (`s3://<bucket>/zarr/camels_us/releases/<release_id>/`);
-other datasets currently use the legacy flat layout
+With `source="cloud"`, the same cache is stored as Zarr on OSS. Every cloud
+dataset uses the release layout
+(`s3://<bucket>/zarr/<dataset>/releases/<release_id>/`); datasets that have
+not been republished yet fall back to the legacy flat layout
 (`s3://<bucket>/zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`).
-Legacy readers generate a missing store automatically on first read; a
-version-pinned CAMELS-US instance with `read_only=True` does not.
+Normal cloud reads generate a missing store automatically on first read; a
+version-pinned instance with `read_only=True` does not.
 
 ### Cloud Zarr Caches
 
@@ -653,9 +663,9 @@ s3://<bucket>/zarr/{dataset}_attributes.zarr
 
 They are stored with consolidated metadata (`.zmetadata`), so subsequent reads
 only fetch the chunks they need. Legacy flat stores are generated automatically
-on first read; release-aware CAMELS-US stores are published explicitly and
-selected by `release_id` (see [Versioned and strictly read-only CAMELS-US cloud
-reads](#versioned-and-strictly-read-only-camels-us-cloud-reads)).
+on first read; release stores are published explicitly and selected by
+`release_id` (see [Versioned and strictly read-only cloud
+reads](#versioned-and-strictly-read-only-cloud-reads)).
 
 #### The `cache_*_to_zarr` methods
 

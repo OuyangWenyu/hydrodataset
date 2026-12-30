@@ -155,9 +155,12 @@ def release_paths(
         "basin_index": f"{base}/basins.json",
         "attributes": f"{base}/attributes.zarr",
         "timeseries": f"{base}/timeseries.zarr",
+        # Optional auxiliary component (currently LamaH-CE stream topology).
+        "stations": f"{base}/stations.zarr",
         "checksums": {
             "attributes": f"{base}/checksums.attributes.json",
             "timeseries": f"{base}/checksums.timeseries.json",
+            "stations": f"{base}/checksums.stations.json",
         },
         "lock": f"{base}/publish.lock.json",
     }
@@ -312,6 +315,7 @@ def build_manifest(
     schema_version: int = ZARR_SCHEMA_VERSION,
     attributes: Optional[str] = None,
     timeseries: Optional[str] = None,
+    stations: Optional[str] = None,
     basin_index: Optional[str] = None,
     checksum: Optional[Dict[str, Any]] = None,
     variables: Optional[Dict[str, Any]] = None,
@@ -337,6 +341,7 @@ def build_manifest(
         or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "attributes": attributes,
         "timeseries": timeseries,
+        "stations": stations,
         "basin_index": basin_index,
         "basin_count": basin_count,
         "variables": variables or {},
@@ -512,7 +517,10 @@ def verify_release_integrity(
         "release_id": release_id,
         "components": {},
     }
-    for kind in ("attributes", "timeseries"):
+    component_kinds = ["attributes", "timeseries"]
+    if "stations" in components or manifest.get("stations"):
+        component_kinds.append("stations")
+    for kind in component_kinds:
         store_uri = paths[kind]
         if not fs.exists(store_uri.removeprefix("s3://")):
             raise ReleaseIntegrityError(
@@ -559,16 +567,20 @@ def update_release_metadata(
 ) -> Dict[str, Any]:
     """Update ``manifest.json`` / ``current.json`` after a Zarr write.
 
-    ``kind`` is ``"attributes"`` or ``"timeseries"``.  The manifest lists both
-    components as they currently exist in this release, so a partially built
-    release is visible and its missing component remains explicit.
+    ``kind`` is ``"attributes"``, ``"timeseries"`` or the optional auxiliary
+    ``"stations"`` component.  The manifest lists the components as they
+    currently exist in this release, so a partially built release is visible
+    and its missing component remains explicit.  Auxiliary components (such as
+    LamaH-CE stream topology) must be written before the attributes/timeseries
+    pair completes the release and ``current.json`` is set.
     """
-    if kind not in ("attributes", "timeseries"):
+    if kind not in ("attributes", "timeseries", "stations"):
         raise ReleaseError(f"unknown release component: {kind!r}")
     paths = release_paths(bucket, prefix, dataset_id, release_id)
     previous = read_json(fs, paths["manifest"]) or {}
     has_attrs = fs.exists(paths["attributes"].removeprefix("s3://"))
     has_ts = fs.exists(paths["timeseries"].removeprefix("s3://"))
+    has_stations = fs.exists(paths["stations"].removeprefix("s3://"))
     current = read_current_release(fs, bucket, prefix, dataset_id)
     previous_complete = bool(
         previous.get("attributes") and previous.get("timeseries")
@@ -620,6 +632,7 @@ def update_release_metadata(
     for component_kind, present in (
         ("attributes", has_attrs),
         ("timeseries", has_ts),
+        ("stations", has_stations),
     ):
         if present and (
             component_kind == kind
@@ -661,6 +674,7 @@ def update_release_metadata(
         schema_version=schema_version,
         attributes="attributes.zarr" if has_attrs else None,
         timeseries="timeseries.zarr" if has_ts else None,
+        stations="stations.zarr" if has_stations else None,
         basin_index=basin_index,
         basin_count=basin_count,
         checksum=checksum,

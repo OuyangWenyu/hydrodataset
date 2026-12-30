@@ -23,6 +23,9 @@ class CamelsNz(HydroDataset):
         timestep: Time step for the data ('H' for hourly, 'D' for daily)
     """
 
+    _use_release_versioning = True
+    _upstream_version = "release 5"
+
     # (subfolder_stem, filename_prefix, data_column, zarr_var_name)
     # subfolder_stem is joined with the timestep to form e.g.
     # "CAMELS_NZ_hourly_Streamflow" / "CAMELS_NZ_daily_Streamflow";
@@ -49,6 +52,12 @@ class CamelsNz(HydroDataset):
         region: Optional[str] = None,
         download: bool = False,
         timestep: str = "D",
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
         """Initialize CAMELS_NZ dataset.
 
@@ -58,7 +67,14 @@ class CamelsNz(HydroDataset):
             download: Whether to download data automatically (default: False)
             timestep: Time step for the data ('H' for hourly, 'D' for daily, default: 'D')
         """
-        super().__init__(uri)
+        super().__init__(
+            uri,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = "NZ" if region is None else region
         self.download = download
         self.timestep = timestep
@@ -302,6 +318,10 @@ class CamelsNz(HydroDataset):
 
         self._write_zarr_units(root, "dynamic")
         print(f"Timeseries zarr written to: {out}")
+
+    def _release_dataset_id(self) -> str:
+        """Use a timestep-specific release namespace so H/D do not collide."""
+        return f"camels_nz_{self.timestep.lower()}"
 
     @property
     def _attributes_cache_filename(self):

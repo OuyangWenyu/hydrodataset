@@ -23,7 +23,28 @@ from hydrodataset.hydro_dataset import StandardVariable
 
 
 class Caravan(HydroDataset):
-    def __init__(self, uri: str, region: Optional[str] = None) -> None:
+    _use_release_versioning = True
+    _release_uri_suffix = "/CARAVAN/Caravan/Caravan"
+    _cloud_timeseries_zarr_name = "caravan_timeseries.zarr"
+    _upstream_version = "0.3"
+
+    def _release_dataset_id(self) -> str:
+        """Keep region-specific Caravan releases separate from Global."""
+        if getattr(self, "region", "Global") == "Global":
+            return "caravan"
+        return f"caravan_{str(self.region).lower()}"
+
+    def __init__(
+        self,
+        uri: str,
+        region: Optional[str] = None,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
+    ) -> None:
         """
         Initialization for Caravan dataset
 
@@ -38,7 +59,14 @@ class Caravan(HydroDataset):
             the region can be US, AUS, BR, CL, GB, CE, NA (North America, meaning HYSETS)
         """
         # data_path is now an absolute URI from the resolver; use it directly.
-        super().__init__(uri)
+        super().__init__(
+            uri,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = "Global" if region is None else region
         region_name_dict = self.region_name_dict
         if self.region == "Global":
@@ -1191,6 +1219,28 @@ class Caravan(HydroDataset):
                 )
 
         # For raw attribute names or mixed names, use direct reading
+        if self._is_cloud():
+            ds = self._load_attr_dataset()
+            missing_vars = [
+                var for var in (var_lst or []) if var not in ds.data_vars
+            ]
+            if missing_vars:
+                raise VariableNotFoundError(
+                    "The following variables are missing from the attribute "
+                    f"cache: {missing_vars}",
+                    missing=missing_vars,
+                    dataset=self._release_dataset_id(),
+                    kind="attributes",
+                )
+            if gage_id_lst is not None:
+                valid_gages = self._select_requested_basins(
+                    ds, gage_id_lst, kind="attributes"
+                )
+                ds = ds.sel(basin=valid_gages)
+            if var_lst:
+                ds = ds[var_lst]
+            return ds
+
         file_path = self.cache_dir.joinpath(self._attributes_cache_filename)
 
         if not os.path.isfile(file_path):
@@ -1267,6 +1317,8 @@ class Caravan(HydroDataset):
             xr.Dataset: The loaded time series dataset.
         """
         if self._is_cloud():
+            if self._use_release_versioning:
+                return super()._load_ts_dataset(**kwargs)
             # cloud: open the single timeseries zarr on OSS (fixed name, since
             # _timeseries_cache_filename is a glob pattern for local batches)
             import zarr as _zarr

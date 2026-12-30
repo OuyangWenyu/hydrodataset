@@ -239,7 +239,7 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
     var_lst=["streamflow"],
 )
 
-# Version-pinned, strictly read-only CAMELS-US release
+# Version-pinned, strictly read-only cloud release
 ds_release = open_dataset(
     "camels_us",
     source="cloud",
@@ -263,14 +263,15 @@ Notes:
 - The config file lives in your home directory (`~/hydro_setting.yml`). A project-level `.hydro_setting.yml` in the project root is also supported and overrides user-level settings.
 - `storage.s3.*` contains credentials — never commit it to a repository.
 - Readers constructed with an `s3://` URI skip local path validation and are treated as cloud readers (`_is_cloud()`).
-- **Read-only behavior:** CAMELS-US supports `release=...` and `read_only=True`.
-  `read_only=True` forbids cache generation, deletion and writes, and an
-  explicit `release=...` is also a strict read even without `read_only=True`; missing
-  release components raise `ReleaseNotReadyError` and never fall back to
-  another version. Other readers retain the legacy flat layout; their normal
-  cloud reads can still generate missing flat Zarr stores, so pre-build those
-  stores or use CAMELS-US releases. See [Versioned and strictly read-only CAMELS-US cloud
-  reads](docs/usage.md#versioned-and-strictly-read-only-camels-us-cloud-reads)
+- **Read-only behavior:** all cloud Zarr datasets support `release=...` and
+  `read_only=True`. `read_only=True` forbids cache generation, deletion and
+  writes, and an explicit `release=...` is also a strict read even without
+  `read_only=True`; missing release components raise `ReleaseNotReadyError`
+  and never fall back to another version. When a dataset has no
+  `current.json` yet, normal cloud reads keep using its legacy flat Zarr
+  stores (and can generate them if missing); once a release is published,
+  reads resolve through `current.json`. See [Versioned and strictly read-only
+  cloud reads](docs/usage.md#versioned-and-strictly-read-only-cloud-reads)
   for release binding, explicit component locations, manifests, full Zarr
   tree checksum verification and the distributed publish lock.
 
@@ -325,7 +326,7 @@ ds.read_ts_xrdataset(...)                     # Read timeseries
 
 First access processes and caches data; all subsequent reads are instant:
 - **Local**: NetCDF files such as `{dataset}_timeseries.nc` / `{dataset}_attributes.nc` (some datasets add a version or time-step suffix)
-- **Cloud**: Zarr stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` (legacy flat layout; updated dataset wrappers may use versioned names such as `camels_ch_v0.9_*` or `camels_nz_v5_d_*`), or immutable CAMELS-US releases under `zarr/camels_us/releases/<release_id>/` selected with `release=...` and `current.json`
+- **Cloud**: immutable releases under `zarr/<dataset>/releases/<release_id>/` selected with `release=...` and `current.json` for every cloud Zarr dataset, with legacy flat stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` used only when a dataset has no release pointer yet.
 - Configured via `~/hydro_setting.yml` (`storage.cache` locally, `storage.s3` for cloud)
 
 ### 🔄 Standardized Variable Names

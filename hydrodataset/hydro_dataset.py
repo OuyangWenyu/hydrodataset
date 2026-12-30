@@ -11,6 +11,7 @@ Copyright (c) 2021-2022 Wenyu Ouyang. All rights reserved.
 import os
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict
 from tqdm import tqdm
@@ -66,6 +67,116 @@ def _parse_s3_binding(uri: str) -> tuple[str, str]:
     if not bucket or any(segment in (".", "..") for segment in segments):
         raise ValueError(f"Invalid S3 binding URI: {uri!r}")
     return bucket, "/".join(segments)
+
+
+def _release_writer(method, kind: str):
+    """Serialize a release-aware cache writer and publish its metadata.
+
+    Dataset wrappers keep their existing ``cache_*_to_zarr`` implementations.
+    For cloud instances of release-aware classes this wrapper acquires the
+    distributed publish lock, runs the writer, and records the schema/station
+    metadata in ``manifest.json``.  Writers that update the release metadata
+    themselves (CAMELS-US) are left untouched: the marker set by
+    ``_update_release_metadata`` makes the automatic update a no-op.
+    """
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if not (self._is_cloud() and self._use_release_versioning):
+            return method(self, *args, **kwargs)
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot write Zarr"
+            )
+        release_id = self._resolve_release_id(write=True)
+        with self.publish_lock(release_id):
+            self._publishing_release = True
+            try:
+                self._last_release_metadata_kind = None
+                result = method(self, *args, **kwargs)
+                if self._last_release_metadata_kind != kind:
+                    self._update_release_metadata_from_store(kind)
+                return result
+            finally:
+                self._publishing_release = False
+
+    return wrapper
+
+
+def _release_object_ids(method):
+    """Prefer station ids from a published release Zarr over raw files.
+
+    This keeps explicit-release and read-only reads independent of raw
+    dataset objects.  Non-strict reads fall back to the wrapper's original
+    implementation when the release store is not available yet.
+    """
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if not (self._is_cloud() and self._use_release_versioning):
+            return method(self, *args, **kwargs)
+        if getattr(self, "_publishing_release", False):
+            # Writers resolve station ids from raw source data while a new
+            # release is still being built.
+            return method(self, *args, **kwargs)
+        if getattr(self, "_release_object_ids_handled", False):
+            return method(self, *args, **kwargs)
+
+        strict = self.read_only or self.release is not None
+        try:
+            release_id = self._resolve_release_id(write=False)
+        except ReleaseError:
+            if strict:
+                raise
+            release_id = None
+        if release_id is None:
+            return method(self, *args, **kwargs)
+
+        ids_by_kind = {}
+        for kind in ("attributes", "timeseries"):
+            zarr_name = self._release_zarr_name(kind)
+            if zarr_name is None:
+                continue
+            ids = self._read_cloud_zarr_object_ids(zarr_name)
+            if ids is not None:
+                ids_by_kind[kind] = ids
+        if not ids_by_kind:
+            if strict:
+                raise ReleaseNotReadyError(
+                    "Release Zarr components are not ready for station "
+                    f"listing (release={release_id!r})",
+                    dataset=self._release_dataset_id(),
+                )
+            return method(self, *args, **kwargs)
+        if strict:
+            missing = [
+                kind
+                for kind in ("attributes", "timeseries")
+                if kind not in ids_by_kind
+            ]
+            if missing:
+                raise ReleaseNotReadyError(
+                    "Release Zarr component(s) not ready for station "
+                    f"listing: {missing} (release={release_id!r})",
+                    dataset=self._release_dataset_id(),
+                )
+            if set(ids_by_kind["attributes"]) != set(
+                ids_by_kind["timeseries"]
+            ):
+                raise ReleaseNotReadyError(
+                    "Release attributes/timeseries Zarr stations differ; "
+                    "refusing to list stations from an inconsistent release",
+                    dataset=self._release_dataset_id(),
+                )
+        # The timeseries writer indexes its basin coordinate from the
+        # canonical station list (normally sorted); attributes may preserve
+        # source CSV order.  Prefer timeseries order for station listings.
+        ids = ids_by_kind.get("timeseries")
+        if ids is None:
+            ids = ids_by_kind["attributes"]
+        return np.array([str(value) for value in ids])
+
+    return wrapper
 
 
 class StandardVariable:
@@ -186,6 +297,27 @@ class HydroDataset(ABC):
     # Release-aware cloud Zarr layout.  Enabled per dataset so existing flat
     # cloud stores keep working until they are republished under a release.
     _use_release_versioning = False
+    # Optional raw-dataset suffix inside the storage URI.  Caravan's raw URI
+    # ends in ``CARAVAN/Caravan/Caravan`` while releases live under the storage
+    # root; stripping that suffix keeps instance binding correct.
+    _release_uri_suffix = ""
+
+    def __init_subclass__(cls, **kwargs):
+        """Wire generic release handling into opted-in dataset wrappers."""
+        super().__init_subclass__(**kwargs)
+        if not getattr(cls, "_use_release_versioning", False):
+            return
+        for method_name, kind in (
+            ("cache_attributes_to_zarr", "attributes"),
+            ("cache_timeseries_to_zarr", "timeseries"),
+            ("cache_stations_to_zarr", "stations"),
+        ):
+            method = cls.__dict__.get(method_name)
+            if method is not None and callable(method):
+                setattr(cls, method_name, _release_writer(method, kind))
+        method = cls.__dict__.get("read_object_ids")
+        if method is not None and callable(method):
+            setattr(cls, "read_object_ids", _release_object_ids(method))
 
     def __init__(
         self,
@@ -205,8 +337,14 @@ class HydroDataset(ABC):
             # S3 URI — skip local path validation
             self.data_source_dir = uri_str
             if getattr(self.__class__, "_use_release_versioning", False):
+                binding_uri = uri_str
+                suffix = getattr(self.__class__, "_release_uri_suffix", "")
+                if suffix:
+                    trimmed = binding_uri.rstrip("/")
+                    if trimmed.endswith(suffix):
+                        binding_uri = trimmed[: -len(suffix)]
                 self._bound_bucket, self._bound_prefix = _parse_s3_binding(
-                    uri_str
+                    binding_uri
                 )
             else:
                 self._bound_bucket = None
@@ -271,6 +409,8 @@ class HydroDataset(ABC):
         self._storage_options = dict(storage_options) if storage_options else None
         self._active_release_id = None
         self._held_publish_lock = None
+        self._last_release_metadata_kind = None
+        self._publishing_release = False
 
         # Merge static variable definitions
         self._static_variable_definitions = self._base_static_definitions.copy()
@@ -757,6 +897,23 @@ class HydroDataset(ABC):
             self.__class__.__module__.rsplit(".", 1)[-1],
         )
 
+    def _release_zarr_name(self, kind: str):
+        """Return the Zarr store name underlying one release component."""
+        if kind == "attributes":
+            return self._attributes_cache_filename.replace(".nc", ".zarr")
+        if kind == "timeseries":
+            override = getattr(self, "_cloud_timeseries_zarr_name", None)
+            if override:
+                return override
+            name = self._timeseries_cache_filename
+            if str(name).endswith(".nc"):
+                return str(name).replace(".nc", ".zarr")
+        if kind == "stations":
+            name = getattr(self, "_stations_cache_filename", None)
+            if name is not None:
+                return str(name).replace(".nc", ".zarr")
+        return None
+
     def _resolve_release_id(self, *, write: bool = False):
         """Resolve the release id for a cloud Zarr target.
 
@@ -810,6 +967,8 @@ class HydroDataset(ABC):
             kind = "attributes"
         elif zarr_name.endswith("_timeseries.zarr"):
             kind = "timeseries"
+        elif zarr_name.endswith("_stations.zarr"):
+            kind = "stations"
 
         explicit_uri = (
             self._attributes_uri if kind == "attributes" else self._timeseries_uri
@@ -843,11 +1002,41 @@ class HydroDataset(ABC):
         if write and self._make_s3fs().exists(
             paths[kind].removeprefix("s3://")
         ):
-            raise ReleaseError(
-                f"release {release_id} is immutable: {kind}.zarr already "
-                f"exists at {paths[kind]}; publish a new release id instead"
-            )
+            # Completed releases are immutable.  An incomplete, unpublished
+            # release may be resumed after a failed/interrupted writer run.
+            if self._release_is_complete(release_id):
+                raise ReleaseError(
+                    f"release {release_id} is immutable: {kind}.zarr already "
+                    f"exists at {paths[kind]}; publish a new release id instead"
+                )
         return paths[kind], opts, release_id, kind, True
+
+    def _release_is_complete(self, release_id: str) -> bool:
+        """Whether a release already has both components published."""
+        bucket, prefix, _ = self._zarr_storage_config()
+        fs = self._make_s3fs()
+        paths = release_paths(
+            bucket, prefix, self._release_dataset_id(), release_id
+        )
+        has_attributes = fs.exists(
+            paths["attributes"].removeprefix("s3://")
+        )
+        has_timeseries = fs.exists(
+            paths["timeseries"].removeprefix("s3://")
+        )
+        manifest = read_manifest(
+            fs, bucket, prefix, self._release_dataset_id(), release_id
+        )
+        if isinstance(manifest, dict) and (
+            manifest.get("attributes") and manifest.get("timeseries")
+        ):
+            return True
+        current = read_current_release(
+            fs, bucket, prefix, self._release_dataset_id()
+        )
+        return bool(
+            current == release_id and has_attributes and has_timeseries
+        )
 
     def _zarr_path_and_opts(self, zarr_name: str, *, write: bool = False):
         """Return (s3_uri, storage_options) for a zarr store on OSS.
@@ -874,7 +1063,7 @@ class HydroDataset(ABC):
             return None
         release_id = self._resolve_release_id(write=True)
         bucket, prefix, _ = self._zarr_storage_config()
-        return update_release_metadata(
+        manifest = update_release_metadata(
             self._make_s3fs(),
             bucket=bucket,
             prefix=prefix,
@@ -886,6 +1075,200 @@ class HydroDataset(ABC):
             schema_version=getattr(
                 self, "_zarr_schema_version", ZARR_SCHEMA_VERSION
             ),
+            variables=variables,
+            time_axis=time_axis,
+        )
+        self._last_release_metadata_kind = kind
+        return manifest
+
+    def _release_static_source_entries(self, name: str) -> list:
+        entries = set()
+        for std_name, definition in self._static_variable_definitions.items():
+            specific = definition["specific_name"]
+            candidates = {
+                specific,
+                self._clean_feature_names([specific])[0],
+            }
+            if name in candidates:
+                entries.add((str(std_name), "attributes"))
+        return [
+            {"standard_name": std_name, "source": source}
+            for std_name, source in sorted(entries)
+        ]
+
+    def _release_dynamic_source_entries(self, name: str) -> list:
+        entries = set()
+        for std_name, info in self._dynamic_variable_mapping.items():
+            for source, source_info in info.get("sources", {}).items():
+                specific = source_info["specific_name"]
+                candidates = {
+                    specific,
+                    self._clean_feature_names([specific])[0],
+                }
+                if name in candidates:
+                    entries.add((str(std_name), str(source)))
+        return [
+            {"standard_name": std_name, "source": source}
+            for std_name, source in sorted(entries)
+        ]
+
+    @staticmethod
+    def _release_variable_metadata(
+        array,
+        *,
+        source_entries: list,
+        missing_count=None,
+        total_count=None,
+    ) -> dict:
+        attrs = dict(array.attrs)
+        fill_value = attrs.get("_FillValue", attrs.get("missing_value"))
+        if fill_value is None:
+            fill_value = getattr(array, "fill_value", None)
+        if fill_value is not None:
+            if hasattr(fill_value, "item"):
+                try:
+                    fill_value = fill_value.item()
+                except Exception:
+                    fill_value = str(fill_value)
+            if not isinstance(fill_value, (str, int, float, bool)):
+                fill_value = str(fill_value)
+            if isinstance(fill_value, float) and np.isnan(fill_value):
+                fill_value = "NaN"
+        fraction = None
+        if missing_count is not None and total_count:
+            fraction = round(float(missing_count) / float(total_count), 8)
+        units = attrs.get("units")
+        return {
+            "dtype": str(array.dtype),
+            "dims": list(attrs.get("_ARRAY_DIMENSIONS", [])),
+            "units": units,
+            "units_status": (
+                "unknown"
+                if units in (None, "", "unknown", "undefined")
+                else "declared"
+            ),
+            "standard_names": sorted(
+                {entry["standard_name"] for entry in source_entries}
+            ),
+            "sources": source_entries,
+            "missing": {
+                "count": missing_count,
+                "fraction": fraction,
+                "fill_value": fill_value,
+            },
+        }
+
+    @staticmethod
+    def _release_time_axis(times) -> dict:
+        index = pd.DatetimeIndex(times)
+        if len(index) == 0:
+            return {
+                "start": None,
+                "end": None,
+                "length": 0,
+                "step": None,
+                "coordinate_units": "nanoseconds since 1970-01-01",
+            }
+        step = None
+        if len(index) > 1:
+            step = pd.Timedelta(index[1] - index[0]).isoformat()
+        return {
+            "start": index[0].isoformat(),
+            "end": index[-1].isoformat(),
+            "length": len(index),
+            "step": step,
+            "coordinate_units": "nanoseconds since 1970-01-01",
+        }
+
+    def _release_metadata_from_store(self, kind: str):
+        """Build manifest metadata by inspecting a written release Zarr."""
+        import zarr
+
+        zarr_name = self._release_zarr_name(kind)
+        if zarr_name is None:
+            raise ReleaseError(
+                f"Cannot resolve {kind} Zarr name for release metadata"
+            )
+        out, opts, release_id, _kind, _use_release = self._resolve_zarr_path(
+            zarr_name, write=False
+        )
+        root = zarr.open_group(
+            out, mode="r", storage_options=opts, zarr_format=2
+        )
+        coordinate = "ID" if kind == "stations" else "basin"
+        if coordinate not in root:
+            raise ReleaseError(
+                f"Release {kind} Zarr has no {coordinate} coordinate: {out}"
+            )
+        stations = [
+            value.decode("utf-8") if isinstance(value, bytes) else str(value)
+            for value in root[coordinate][:]
+        ]
+        variables = {}
+        for name in sorted(root.array_keys()):
+            if name in ("basin", "time", "ID", "_progress"):
+                continue
+            array = root[name]
+            missing_count = None
+            total_count = None
+            if kind == "attributes":
+                values = np.asarray(array[:])
+                total_count = int(values.size)
+                try:
+                    if np.issubdtype(values.dtype, np.number):
+                        missing_count = int(np.isnan(values).sum())
+                    else:
+                        missing_count = int(pd.isna(values).sum())
+                except (TypeError, ValueError):
+                    missing_count = None
+            else:
+                total_count = int(np.prod(array.shape)) if array.shape else 0
+            if kind == "attributes":
+                source_entries = self._release_static_source_entries(name)
+            elif kind == "timeseries":
+                source_entries = self._release_dynamic_source_entries(name)
+            else:
+                source_entries = []
+            variables[name] = self._release_variable_metadata(
+                array,
+                source_entries=source_entries,
+                missing_count=missing_count,
+                total_count=total_count,
+            )
+
+        time_axis = None
+        if kind == "timeseries":
+            if "time" not in root:
+                raise ReleaseError(
+                    f"Release timeseries Zarr has no time coordinate: {out}"
+                )
+            raw_times = np.asarray(root["time"][:])
+            units = str(root["time"].attrs.get("units", ""))
+            if np.issubdtype(raw_times.dtype, np.datetime64):
+                times = pd.DatetimeIndex(raw_times)
+            elif "nanoseconds" in units:
+                times = pd.to_datetime(raw_times, unit="ns")
+            elif "microseconds" in units:
+                times = pd.to_datetime(raw_times, unit="us")
+            elif "milliseconds" in units:
+                times = pd.to_datetime(raw_times, unit="ms")
+            elif "seconds" in units:
+                times = pd.to_datetime(raw_times, unit="s")
+            elif "days" in units:
+                times = pd.to_datetime(raw_times, unit="D")
+            else:
+                times = pd.to_datetime(raw_times, unit="ns")
+            time_axis = self._release_time_axis(times)
+            del raw_times
+        return stations, variables, time_axis
+
+    def _update_release_metadata_from_store(self, kind: str):
+        stations, variables, time_axis = self._release_metadata_from_store(
+            kind
+        )
+        return self._update_release_metadata(
+            kind,
+            stations=None if kind == "stations" else stations,
             variables=variables,
             time_axis=time_axis,
         )
@@ -1095,6 +1478,13 @@ class HydroDataset(ABC):
 
     # ── Cache loading hooks ───────────────────────────────────────────────────
 
+    def _legacy_zarr_uri(self, zarr_name: str) -> str:
+        """Return the pre-release flat Zarr URI for a component."""
+        bucket, prefix, _ = self._zarr_storage_config()
+        prefix = str(prefix or "").strip("/")
+        prefix_root = f"{prefix}/" if prefix else ""
+        return f"s3://{bucket}/{prefix_root}zarr/{zarr_name}"
+
     def _load_cloud_zarr_or_generate(self, zarr_name: str, kind: str):
         """Open a cloud Zarr, generating only for non-pinned legacy reads."""
         import zarr as _zarr
@@ -1113,6 +1503,20 @@ class HydroDataset(ABC):
         try:
             return self._open_zarr_pref_consolidated(out, opts)
         except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
+            # While publishing a new release, a writer may need to read the
+            # other component (for example to compute p_mean from the
+            # precipitation timeseries).  The new release store may not exist
+            # yet, so fall back to the pre-release flat store without writing.
+            if self._publishing_release and use_release:
+                try:
+                    return self._open_zarr_pref_consolidated(
+                        self._legacy_zarr_uri(zarr_name), opts
+                    )
+                except (
+                    _zarr.errors.GroupNotFoundError,
+                    FileNotFoundError,
+                ):
+                    pass
             current_release_missing = (
                 use_release
                 and self.release is None
@@ -1183,7 +1587,7 @@ class HydroDataset(ABC):
     def _load_attr_dataset(self) -> xr.Dataset:
         """Load the attributes dataset. Cloud → zarr on OSS; local → NC cache."""
         if self._is_cloud():
-            zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
+            zarr_name = self._release_zarr_name("attributes")
             return self._load_cloud_zarr_or_generate(zarr_name, "attributes")
         attr_cache_file = self.cache_dir.joinpath(self._attributes_cache_filename)
         return self._open_local_cache(
@@ -1196,7 +1600,7 @@ class HydroDataset(ABC):
     def _load_ts_dataset(self, **kwargs):
         """Load the timeseries dataset. Cloud → zarr on OSS; local → NC cache."""
         if self._is_cloud():
-            zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
+            zarr_name = self._release_zarr_name("timeseries")
             return self._load_cloud_zarr_or_generate(zarr_name, "timeseries")
         ts_cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
         return self._open_local_cache(

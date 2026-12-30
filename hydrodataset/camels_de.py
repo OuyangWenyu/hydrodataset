@@ -1,4 +1,5 @@
 import os
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,8 @@ class CamelsDe(HydroDataset):
     This class provides access to the CAMELS-DE dataset, which contains hourly
     hydrological and meteorological data for various watersheds.
     """
+
+    _use_release_versioning = True
 
     _COL_MAP = {
         "discharge_vol_obs":       "q_cms_obs",
@@ -49,9 +52,29 @@ class CamelsDe(HydroDataset):
         "CAMELS_DE_simulation_benchmark.csv",
     ]
 
-    def __init__(self, uri, region=None, download=False, cache_path=None):
+    def __init__(
+        self,
+        uri,
+        region=None,
+        download=False,
+        cache_path=None,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
+    ):
         """Initialize CAMELS-DE dataset."""
-        super().__init__(uri, cache_path=cache_path)
+        super().__init__(
+            uri,
+            cache_path=cache_path,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
         if str(uri).startswith("s3://"):

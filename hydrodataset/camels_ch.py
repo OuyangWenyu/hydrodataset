@@ -19,6 +19,8 @@ class CamelsCh(HydroDataset):
     URL to the latest Zenodo record.
     """
 
+    _use_release_versioning = True
+
     # Raw CSV column →?zarr variable name (matches NC cache)
     _COL_MAP = {
         "discharge_vol(m3/s)": "q_cms_obs",
@@ -50,8 +52,21 @@ class CamelsCh(HydroDataset):
         region: Optional[str] = None,
         download: bool = False,
         version: str = "v0.9",
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
-        super().__init__(uri)
+        super().__init__(
+            uri,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
         self.version = version

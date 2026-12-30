@@ -3,6 +3,7 @@ import xarray as xr
 from typing import Union, List, Optional
 
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.configs.release import ReleaseNotReadyError
 from tqdm import tqdm
 import numpy as np
 import pandas as pd
@@ -174,12 +175,20 @@ class LamahCe(HydroDataset):
         ds_description: Dictionary containing dataset file paths
     """
 
+    _use_release_versioning = True
+
     def __init__(
         self,
         uri: str,
         region: Optional[str] = None,
         download: bool = False,
         cache_path: Optional[str] = None,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
         """Initialize LamaHCE dataset.
 
@@ -189,7 +198,15 @@ class LamahCe(HydroDataset):
             download: Whether to download data automatically (default: False)
             cache_path: Path to the cache directory
         """
-        super().__init__(uri, cache_path=cache_path)
+        super().__init__(
+            uri,
+            cache_path=cache_path,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
         # cloud path: aqua_fetch cannot read S3, use cache_*_to_zarr instead
@@ -261,6 +278,11 @@ class LamahCe(HydroDataset):
         static = static.rename(columns=self._STATIC_RENAME)
         static.columns = self._clean_feature_names(list(static.columns))
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
+        # The static tables also list gauge-only sites that have no meteo
+        # timeseries (23 of 882).  Keep the release attribute/timeseries
+        # station index identical by aligning to read_object_ids().
+        stations = self.read_object_ids().tolist()
+        static = static.reindex(stations)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
         out, opts = self._zarr_path_and_opts(zarr_name, write=True)
@@ -596,6 +618,16 @@ class LamahCe(HydroDataset):
                 ds = xr.open_zarr(out, storage_options=opts, consolidated=False,
                                   mask_and_scale=False)
             except _zarr.errors.GroupNotFoundError:
+                if (
+                    self.read_only
+                    or self.release is not None
+                    or self.release_id is not None
+                ):
+                    raise ReleaseNotReadyError(
+                        "Release stations Zarr is not available for lamaH-CE",
+                        dataset=self._release_dataset_id(),
+                        store=out,
+                    )
                 self.cache_stations_to_zarr()
                 ds = xr.open_zarr(out, storage_options=opts, consolidated=False,
                                   mask_and_scale=False)

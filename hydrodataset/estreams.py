@@ -24,8 +24,19 @@ class Estreams(HydroDataset):
     It overrides the download URLs and provides updated methods.
     """
 
+    _use_release_versioning = True
+
     def __init__(
-        self, uri: str, region: Optional[str] = None, download: bool = False
+        self,
+        uri: str,
+        region: Optional[str] = None,
+        download: bool = False,
+        *,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
         """Initialize EStreams dataset.
 
@@ -34,7 +45,14 @@ class Estreams(HydroDataset):
             region: Geographic region identifier (optional)
             download: Whether to download data automatically (default: False)
         """
-        super().__init__(uri)
+        super().__init__(
+            uri,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self.region = region
         self.download = download
 
