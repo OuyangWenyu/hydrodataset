@@ -1435,23 +1435,34 @@ class HydroDataset(ABC):
                 self._held_publish_lock = None
 
     def force_unlock_release(self, release_id=None) -> None:
-        """Delete a stale publish lock after confirming no publisher runs."""
+        """Delete stale release and dataset-pointer locks after confirming no publisher runs."""
         if not (self._is_cloud() and self._use_release_versioning):
             raise ReleaseError(
                 "force_unlock_release is only supported for release-aware "
                 "cloud readers"
             )
         release_id = release_id or self.release or self.release_id
-        if not release_id:
-            raise ReleaseError("No release selected")
-        release_id = validate_release_id(release_id)
+        if release_id:
+            release_id = validate_release_id(release_id)
         bucket, prefix, _ = self._zarr_storage_config()
+        fs = self._make_s3fs()
+        if release_id:
+            PublishLock(
+                fs,
+                bucket=bucket,
+                prefix=prefix,
+                dataset_id=self._release_dataset_id(),
+                release_id=release_id,
+            ).force_unlock()
+        # Also clear the dataset-scoped pointer lock; a stale pointer lock
+        # blocks every publication for this dataset.
         PublishLock(
-            self._make_s3fs(),
+            fs,
             bucket=bucket,
             prefix=prefix,
             dataset_id=self._release_dataset_id(),
-            release_id=release_id,
+            release_id=release_id or "dataset",
+            scope="dataset",
         ).force_unlock()
 
     def verify_release(self, release_id=None) -> Dict[str, Any]:

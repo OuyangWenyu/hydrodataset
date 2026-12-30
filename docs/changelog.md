@@ -93,7 +93,9 @@
     pointer and require full tree/integrity verification before promotion, so
     a stale journal cannot roll back a newer current release and unverified or
     checksum-less legacy manifests are not promoted. Pointer updates are
-    serialized with a dataset-scoped lock and re-checked before writing;
+    serialized with a dataset-scoped `current.lock.json` and re-checked before
+    writing; default AWS endpoints use the atomic S3 conditional-PUT branch,
+    `force_unlock_release()` clears both release and pointer locks, and
     transient journal read failures leave the recovery journal intact.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.

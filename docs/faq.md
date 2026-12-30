@@ -218,7 +218,9 @@ atomic conditional PUT (S3/MinIO or Aliyun OSS). `cache_*_to_zarr()` acquire it
 automatically; wrap both calls in `with ds.publish_lock():` to hold one lock
 across the whole publication. A crashed publisher leaves a lease that must be
 cleared explicitly with `ds.force_unlock_release(release_id)` after confirming
-no publisher is still running.
+no publisher is still running. All `current.json` updates additionally use the
+dataset-scoped `zarr/<dataset>/current.lock.json`; `force_unlock_release()`
+clears that pointer lock as well as the release lock.
 
 ### The first cloud read is slow. Is this normal?
 

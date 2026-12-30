@@ -25,6 +25,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +41,7 @@ ZARR_SCHEMA_VERSION = 2
 _RELEASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _POINTER_LOCK_TIMEOUT = 60.0
 _POINTER_LOCK_POLL_INTERVAL = 0.2
+_IN_MEMORY_CONDITIONAL_PUT_LOCK = threading.Lock()
 
 # Upstream dataset releases as published by the source projects.  Unknown
 # datasets are recorded as None rather than guessed.
@@ -979,15 +981,23 @@ def _conditional_put_object(fs, bucket: str, key: str, data: bytes) -> bool:
     endpoint = str(getattr(fs, "endpoint_url", "") or "")
     config_kwargs = dict(getattr(fs, "config_kwargs", {}) or {})
     is_oss = "aliyuncs.com" in endpoint.lower()
-    if not endpoint or not getattr(fs, "key", None):
-        # Minimal in-memory filesystems used by tests do not have S3 client
-        # attributes; emulate create-only semantics without botocore.
+    try:
+        import s3fs
+
+        uses_s3_client = isinstance(fs, s3fs.S3FileSystem)
+    except Exception:
+        uses_s3_client = hasattr(fs, "endpoint_url") and hasattr(fs, "key")
+    if not uses_s3_client:
+        # Minimal in-memory filesystems used by tests do not have an S3 client.
+        # Emulate create-only semantics; serialize in-process callers so a
+        # thread race cannot grant the same fake lock twice.
         full_key = f"{bucket}/{key}"
-        if fs.exists(full_key):
-            return False
-        with fs.open(full_key, "wb") as fh:
-            fh.write(data)
-        return True
+        with _IN_MEMORY_CONDITIONAL_PUT_LOCK:
+            if fs.exists(full_key):
+                return False
+            with fs.open(full_key, "wb") as fh:
+                fh.write(data)
+            return True
     if is_oss:
         config_kwargs.setdefault("signature_version", "s3")
     client_kwargs = dict(getattr(fs, "client_kwargs", {}) or {})
@@ -1071,7 +1081,14 @@ class PublishLock:
         paths = release_paths(
             bucket, prefix, dataset_id, self.release_id
         )
-        self.lock_uri = paths["pointer_lock"] if scope == "dataset" else paths["lock"]
+        self.lock_uri = (
+            paths["pointer_lock"] if scope == "dataset" else paths["lock"]
+        )
+        self.subject = (
+            f"dataset {dataset_id} pointer"
+            if scope == "dataset"
+            else f"release {self.release_id}"
+        )
         self.lock_path = self.lock_uri.removeprefix("s3://")
         bucket_prefix = f"{bucket}/"
         self.lock_key = (
@@ -1149,7 +1166,7 @@ class PublishLock:
                 expires = self._expiry(existing)
                 if expires is not None and expires <= self._now():
                     raise ReleaseLockError(
-                        f"Stale publish lock for release {self.release_id} "
+                        f"Stale publish lock for {self.subject} "
                         f"(owner={existing.get('owner')!r}, "
                         f"expired={existing.get('expires_at')}); "
                         "use force_unlock_release() after confirming no "
@@ -1159,13 +1176,12 @@ class PublishLock:
             if remaining <= 0:
                 if isinstance(existing, dict):
                     raise ReleaseLockError(
-                        f"Release {self.release_id} is locked by "
+                        f"Publish lock for {self.subject} is locked by "
                         f"{existing.get('owner')!r} until "
                         f"{existing.get('expires_at')!r}"
                     )
                 raise ReleaseLockError(
-                    f"Could not acquire publish lock for release "
-                    f"{self.release_id}"
+                    f"Could not acquire publish lock for {self.subject}"
                 )
             time.sleep(min(self.poll_interval, remaining))
 

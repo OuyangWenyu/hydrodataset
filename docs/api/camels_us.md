@@ -107,9 +107,10 @@ with publisher.publish_lock(ttl_seconds=3600, timeout=0):
     publisher.cache_timeseries_to_zarr()
 ```
 
-The lock is stored at `releases/<release_id>/publish.lock.json` and uses an
-atomic conditional object creation. `force_unlock_release()` is available for
-manual stale-lock recovery.
+The release lock is stored at `releases/<release_id>/publish.lock.json` and
+uses atomic conditional object creation. `current.json` updates additionally
+take a dataset-scoped `current.lock.json`; `force_unlock_release()` clears
+both the release lock and the pointer lock for manual stale-lock recovery.
 
 The release layout and manifest/current-pointer scheme are described in
 [Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-cloud-reads).

@@ -321,7 +321,10 @@ Publishing uses a lease-based lock object at
 `releases/<release_id>/publish.lock.json`. It is created with an atomic
 conditional PUT (AWS S3/MinIO `If-None-Match: *`, Alibaba Cloud OSS
 `x-oss-forbid-overwrite: true`), so two publishers with write access cannot
-hold the same release lock at the same time.
+hold the same release lock at the same time. All `current.json` updates also
+take a dataset-scoped pointer lock at
+`zarr/<dataset>/current.lock.json`; the pointer is re-checked under that lock
+before writing, so concurrent publications or recovery cannot roll it back.
 
 `cache_attributes_to_zarr()` and `cache_timeseries_to_zarr()` acquire the lock
 automatically. To keep a multi-step publication under one lock, wrap both
@@ -337,7 +340,8 @@ with ds.publish_lock(ttl_seconds=3600, timeout=0):
 - `timeout` controls how long to wait for an existing lock; `0` fails fast.
 - The lock payload records owner, token, acquisition time and expiry.
 - If a process crashes, a later publisher sees a stale lock and must clear it
-  explicitly after confirming no publisher is still running:
+  explicitly after confirming no publisher is still running. The method below
+  clears both the release lock and the dataset pointer lock:
 
 ```python
 ds.force_unlock_release("2026.12.4")

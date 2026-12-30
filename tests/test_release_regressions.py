@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
+import s3fs
 import xarray as xr
 import zarr
 
@@ -451,6 +454,106 @@ def test_transient_journal_read_failure_preserves_recovery(
         fake_s3.files["bucket/zarr/retry_publisher/current.json"].decode()
     ) == {"release_id": "rel-2"}
     assert f"{base2}/publish.pending.json" not in fake_s3.files
+
+
+def test_in_memory_pointer_lock_fallback_is_atomic():
+    fs = _FakeS3()
+    results = []
+    barrier = threading.Barrier(2)
+
+    def _worker():
+        barrier.wait()
+        results.append(
+            release._conditional_put_object(
+                fs, "bucket", "zarr/demo/current.lock.json", b"{}"
+            )
+        )
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results) == [False, True]
+
+
+def test_conditional_put_uses_s3_client_for_aws_default_endpoint(monkeypatch):
+    fs = s3fs.S3FileSystem(key="key", secret="secret")
+    assert fs.endpoint_url is None
+    calls = []
+
+    class _Events:
+        def register(self, *_args, **_kwargs):
+            return None
+
+    class _Meta:
+        events = _Events()
+
+    class _Client:
+        meta = _Meta()
+
+        def put_object(self, **kwargs):
+            calls.append(kwargs)
+            return {}
+
+    class _Session:
+        def create_client(self, *_args, **_kwargs):
+            return _Client()
+
+    monkeypatch.setattr(
+        "botocore.session.get_session", lambda: _Session()
+    )
+    assert release._conditional_put_object(
+        fs, "bucket", "zarr/demo/current.lock.json", b"{}"
+    )
+    assert len(calls) == 1
+
+
+def test_stale_pointer_lock_message_and_force_unlock(fake_s3):
+    ds = CamelsUs("s3://bucket/", release="rel-A")
+    paths = release.release_paths("bucket", "", "camels_us", "rel-A")
+    lock_key = paths["pointer_lock"].removeprefix("s3://")
+    now = datetime.now(timezone.utc)
+    stale = {
+        "lock_version": 1,
+        "dataset": "camels_us",
+        "release_id": "rel-A",
+        "owner": "dead-host:1:old",
+        "token": "old-token",
+        "acquired_at": (now - timedelta(hours=2)).isoformat(),
+        "expires_at": (now - timedelta(hours=1)).isoformat(),
+    }
+    fake_s3.add(lock_key, json.dumps(stale).encode("utf-8"))
+    with pytest.raises(
+        release.ReleaseLockError, match="force_unlock_release"
+    ) as exc_info:
+        release.PublishLock(
+            fake_s3,
+            bucket="bucket",
+            prefix="",
+            dataset_id="camels_us",
+            release_id="rel-A",
+            scope="dataset",
+        ).acquire()
+    assert "dataset camels_us pointer" in str(exc_info.value)
+
+    ds.force_unlock_release()
+    assert not fake_s3.exists(lock_key)
+    with release.PublishLock(
+        fake_s3,
+        bucket="bucket",
+        prefix="",
+        dataset_id="camels_us",
+        release_id="rel-A",
+        scope="dataset",
+    ):
+        assert fake_s3.exists(lock_key)
+
+    # Even without a selected/current release, force_unlock_release() must be
+    # able to remove a stale dataset pointer lock.
+    fake_s3.add(lock_key, json.dumps(stale).encode("utf-8"))
+    CamelsUs("s3://bucket/").force_unlock_release()
+    assert not fake_s3.exists(lock_key)
 
 
 def test_complete_manifest_without_checksums_is_not_promoted():
