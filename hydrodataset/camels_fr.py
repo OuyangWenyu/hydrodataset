@@ -130,6 +130,16 @@ class CamelsFr(HydroDataset):
                     df = pd.read_csv(fh, sep=";", index_col="sta_code_h3",
                                      dtype={"sta_code_h3": str})
                 df.index = df.index.astype(str)
+                # Some files in the static_attributes directory are
+                # long-format tables (for example soil_general_attributes.csv
+                # has several rows per station).  They cannot be joined as
+                # station columns; aqua-fetch likewise only keeps wide files.
+                if not df.index.is_unique:
+                    print(
+                        f"  WARN skipping non-wide attribute file: {fname} "
+                        f"({len(df)} rows, {df.index.nunique()} stations)"
+                    )
+                    continue
                 dfs.append(df)
             except Exception as e:
                 print(f"  WARN {fname}: {e}")
