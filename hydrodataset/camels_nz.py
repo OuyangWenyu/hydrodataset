@@ -115,7 +115,9 @@ class CamelsNz(HydroDataset):
         flow_rel = f"{self._DATA_REL}/{flow_subfolder}"
         if self._is_cloud():
             fs = self._make_s3fs()
-            names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{flow_rel}".removeprefix("s3://"))]
+            base = self._cloud_data_base(fs, uri)
+            folder = self._cloud_var_folder(fs, base, flow_subfolder)
+            names = [p.split("/")[-1] for p in fs.ls(f"{base}/{folder}".removeprefix("s3://"))]
         else:
             names = os.listdir(os.path.join(uri, *flow_rel.split("/")))
         ids = sorted(
@@ -123,6 +125,26 @@ class CamelsNz(HydroDataset):
             for n in names if n.startswith(flow_prefix)
         )
         return np.array(ids)
+
+    def _cloud_data_base(self, fs, uri: str) -> str:
+        """Return the release-5 raw root, tolerating the legacy OSS layout."""
+        for rel in (self._DATA_REL, "CAMELS_NZ/camels_nz"):
+            path = f"{uri}/{rel}".removeprefix("s3://")
+            if fs.exists(path):
+                return f"{uri}/{rel}"
+        return f"{uri}/{self._DATA_REL}"
+
+    @staticmethod
+    def _cloud_var_folder(fs, base: str, subfolder: str) -> str:
+        """Resolve hourly/daily variable folders in either extracted layout."""
+        candidates = [subfolder]
+        legacy = subfolder.replace("_hourly_", "_").replace("_daily_", "_")
+        if legacy != subfolder:
+            candidates.append(legacy)
+        for candidate in candidates:
+            if fs.exists(f"{base}/{candidate}".removeprefix("s3://")):
+                return candidate
+        return subfolder
 
     def cache_attributes_xrdataset(self):
         """Build the local attribute cache.
@@ -183,7 +205,7 @@ class CamelsNz(HydroDataset):
         import zarr
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        attr_base = f"{uri}/{self._DATA_REL}/CAMELS_NZ_Catchment_Atrributes"
+        attr_base = f"{self._cloud_data_base(fs, uri)}/CAMELS_NZ_Catchment_Atrributes"
         dfs = []
         for i, fname in enumerate(self._ATTR_FILES):
             path = f"{attr_base}/{fname}".removeprefix("s3://")
@@ -242,7 +264,7 @@ class CamelsNz(HydroDataset):
         import zarr
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        base = f"{uri}/{self._DATA_REL}"
+        base = self._cloud_data_base(fs, uri)
         freq = "h" if self.timestep == "H" else "D"
 
         stations = self.read_object_ids().tolist()
@@ -278,7 +300,7 @@ class CamelsNz(HydroDataset):
         for subfolder, prefix, col, zarr_vn in self._VAR_MAP:
             print(f"Reading {zarr_vn} ({n} stations)...")
             data = np.full((n, nt), np.nan, dtype="float64")
-            ts_base = f"{base}/{subfolder}"
+            ts_base = f"{base}/{self._cloud_var_folder(fs, base, subfolder)}"
             for i, stn in enumerate(tqdm(stations, desc=zarr_vn)):
                 path = f"{ts_base}/{prefix}{stn}.csv".removeprefix("s3://")
                 try:
