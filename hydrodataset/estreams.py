@@ -8,6 +8,12 @@ from typing import Optional
 from tqdm import tqdm
 from aqua_fetch import EStreams
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
 
 
 class Estreams(HydroDataset):
@@ -37,17 +43,17 @@ class Estreams(HydroDataset):
             return
         # Instantiate EStreams from aqua_fetch
         # The _read_stn_dyn method and path2 fix have been added directly to aqua_fetch
-        self.aqua_fetch = EStreams(uri)
+        self.aqua_fetch = EStreams(uri, to_netcdf=False)
 
     # OSS relative paths (folder EStreams; aqua path2 = path/EStreams/EStreams)
     _STATIC_REL = "EStreams/EStreams/EStreams/attributes/static_attributes"
     _SIG_REL = "EStreams/EStreams/EStreams/hydroclimatic_signatures"
     _GAUGE_REL = "EStreams/EStreams/EStreams/streamflow_gauges"
     _METEO_REL = "EStreams/EStreams/EStreams/meteorology"
-    # AquaFetch EStreams.static_map (source column is ``area`` in the
-    # gauging_stations csv; ``area_estreams`` no longer exists in v1.1.0)
+    # AquaFetch EStreams.static_map: the gauging_stations csv column is
+    # ``area_estreams`` (``area`` was renamed in EStreams v0.2).
     _STATIC_RENAME = {
-        "area": "area_km2",
+        "area_estreams": "area_km2",
         "slope_sawicz": "slope_no_unit",
         "lon": "long",
     }
@@ -60,8 +66,8 @@ class Estreams(HydroDataset):
         "p_mean": "pcp_mm",
         "pet_mean": "pet_mm",
         "rh_mean": "rh_",
-        "sp_min": "airpres_hpamin_",
-        "swr_mean": "solrad_wm2",
+        "sp_mean": "sp_mean",
+        "swr_mean": "swdownrad_wm2",
         "ws_mean": "windspeed_mps",
     }
 
@@ -150,7 +156,7 @@ class Estreams(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -186,7 +192,7 @@ class Estreams(HydroDataset):
                     cleaned_var_lst.append(s["specific_name"])
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         chunk_b = min(batch_size, n)
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -207,6 +213,10 @@ class Estreams(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -278,7 +288,7 @@ class Estreams(HydroDataset):
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "estreams",
-            "sources": {"estreams": {"specific_name": "airpres_hpamin_", "unit": "hPa"}},
+            "sources": {"estreams": {"specific_name": "sp_mean", "unit": "hPa"}},
         },
         StandardVariable.RELATIVE_HUMIDITY: {
             "default_source": "estreams",
@@ -290,7 +300,7 @@ class Estreams(HydroDataset):
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "estreams",
-            "sources": {"estreams": {"specific_name": "solrad_wm2", "unit": "W/m^2"}},
+            "sources": {"estreams": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"}},
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "estreams",
@@ -448,8 +458,11 @@ class Estreams(HydroDataset):
         # Process variable name mapping and data source selection
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
 
             mapping_info = self._dynamic_variable_mapping[std_name]
@@ -470,8 +483,11 @@ class Estreams(HydroDataset):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
 
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
@@ -481,15 +497,9 @@ class Estreams(HydroDataset):
 
         # Find all batch files
         batch_pattern = str(self.cache_dir / "batch*_estreams_timeseries.nc")
-        batch_files = sorted(glob.glob(batch_pattern))
-
-        if not batch_files:
-            print("No batch cache files found, starting cache creation...")
-            self.cache_timeseries_xrdataset()
-            batch_files = sorted(glob.glob(batch_pattern))
-
-            if not batch_files:
-                raise FileNotFoundError("Cache creation failed, no batch files found")
+        batch_files = self._ensure_local_batch_files(
+            batch_pattern, generator=self.cache_timeseries_xrdataset
+        )
 
         print(f"Found {len(batch_files)} batch files")
 
@@ -503,10 +513,13 @@ class Estreams(HydroDataset):
 
         # Iterate through batch files to find batches containing required stations
         relevant_datasets = []
+        opened_any = False
+        batch_errors = []
         for batch_file in batch_files:
             try:
                 # First open only coordinates, don't load data
                 ds_batch = xr.open_dataset(batch_file)
+                opened_any = True
                 batch_basins = [str(b) for b in ds_batch.basin.values]
 
                 # Check if this batch contains required stations
@@ -523,8 +536,19 @@ class Estreams(HydroDataset):
                     ]
                     if missing_vars:
                         ds_batch.close()
-                        raise ValueError(
-                            f"Batch {os.path.basename(batch_file)} missing variables: {missing_vars}"
+                        reverse_rename_map = {
+                            actual: standard
+                            for actual, standard in rename_map.items()
+                        }
+                        missing_std = [
+                            reverse_rename_map.get(var, var)
+                            for var in missing_vars
+                        ]
+                        raise VariableNotFoundError(
+                            f"Batch {os.path.basename(batch_file)} missing variables: {missing_std}",
+                            missing=missing_std,
+                            dataset=self._release_dataset_id(),
+                            kind="timeseries",
                         )
 
                     # Select variables and stations
@@ -538,13 +562,32 @@ class Estreams(HydroDataset):
                 else:
                     ds_batch.close()
 
+            except VariableNotFoundError:
+                raise
+            except PermissionError as e:
+                raise DatasetPermissionError(
+                    f"Permission denied while reading batch file "
+                    f"{os.path.basename(batch_file)}.",
+                    dataset=self._release_dataset_id(),
+                    operation="reading timeseries batch cache",
+                ) from e
             except Exception as e:
+                batch_errors.append(e)
                 print(f"Failed to read batch file {batch_file}: {e}")
                 continue
 
         if not relevant_datasets:
-            raise ValueError(
-                f"Specified stations not found in any batch files: {gage_id_lst}"
+            if batch_errors and not opened_any:
+                raise DatasetNotReadyError(
+                    "No timeseries batch cache could be opened: "
+                    f"{[os.path.basename(f) for f in batch_files]}.",
+                    dataset=self._release_dataset_id(),
+                ) from batch_errors[0]
+            raise StationNotFoundError(
+                f"Specified stations not found in any batch files: {gage_id_lst}",
+                missing=gage_id_lst,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         print(f"Reading data from {len(relevant_datasets)} batches...")
@@ -560,8 +603,16 @@ class Estreams(HydroDataset):
 
         # Ensure stations are arranged in input order
         if len(gage_id_lst) > 0:
-            # Only select actually existing stations
             existing_basins = [b for b in gage_id_lst if b in final_ds.basin.values]
+            missing_basins = [b for b in gage_id_lst if b not in existing_basins]
+            if missing_basins:
+                raise StationNotFoundError(
+                    "Requested station(s) not found in timeseries data: "
+                    f"{missing_basins}",
+                    missing=missing_basins,
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
+                )
             if existing_basins:
                 final_ds = final_ds.sel(basin=existing_basins)
 

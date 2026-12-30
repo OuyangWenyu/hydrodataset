@@ -10,14 +10,62 @@ Copyright (c) 2021-2022 Wenyu Ouyang. All rights reserved.
 
 import os
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Dict
 from tqdm import tqdm
 import xarray as xr
 import pandas as pd
 import numpy as np
 
+from hydrodataset.configs.release import (
+    PublishLock,
+    ReleaseError,
+    ReleaseIntegrityError,
+    ReleaseLockError,
+    ReleaseNotFoundError,
+    ReleaseNotReadyError,
+    ZARR_SCHEMA_VERSION,
+    default_release_id,
+    read_current_release,
+    read_manifest,
+    release_paths,
+    update_release_metadata,
+    validate_release_id,
+    verify_release_integrity,
+)
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    HydroDatasetError,
+    StationNotFoundError,
+    VariableNotFoundError,
+    as_permission_error,
+    is_permission_error,
+)
+
 # ROOT_DIR and CACHE_DIR globals removed — data_path must be absolute.
 # Use hydrodataset.configs.data_resolver.resolve_data_path() to resolve dataset ids.
+
+
+def _parse_s3_binding(uri: str) -> tuple[str, str]:
+    """Split an S3 URI into ``(bucket, prefix)`` for instance binding.
+
+    The URI path is treated as the storage root/prefix; no attempt is made to
+    strip a dataset name.  Invalid bucket names or traversal segments are
+    rejected rather than silently falling back to global configuration.
+    """
+    raw = str(uri).removeprefix("s3://")
+    if not raw or raw.startswith("/"):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    if any(ch in raw for ch in ("?", "#", "\\")):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    bucket, _, prefix = raw.partition("/")
+    prefix = prefix.strip("/")
+    segments = [segment for segment in prefix.split("/") if segment]
+    if not bucket or any(segment in (".", "..") for segment in segments):
+        raise ValueError(f"Invalid S3 binding URI: {uri!r}")
+    return bucket, "/".join(segments)
 
 
 class StandardVariable:
@@ -40,9 +88,11 @@ class StandardVariable:
     RELATIVE_DAYLIGHT_DURATION = "relative_daylight_duration"
 
     SOLAR_RADIATION = "solar_radiation"
+    SOLAR_RADIATION_DAYLIGHT = "solar_radiation_daylight"
     SOLAR_RADIATION_MIN = "solar_radiation_min"
     SOLAR_RADIATION_MAX = "solar_radiation_max"
     SOLAR_RADIATION_MEDIAN = "solar_radiation_median"
+    SOLAR_RADIATION_STD = "solar_radiation_std"
     THERMAL_RADIATION = "thermal_radiation"
     THERMAL_RADIATION_MIN = "thermal_radiation_min"
     THERMAL_RADIATION_MAX = "thermal_radiation_max"
@@ -133,14 +183,34 @@ class HydroDataset(ABC):
     }
     # variable name map for timeseries
     _dynamic_variable_mapping = {}
+    # Release-aware cloud Zarr layout.  Enabled per dataset so existing flat
+    # cloud stores keep working until they are republished under a release.
+    _use_release_versioning = False
 
-    def __init__(self, uri, cache_path=None):
+    def __init__(
+        self,
+        uri,
+        cache_path=None,
+        *,
+        release=None,
+        read_only=False,
+        storage_options=None,
+        attributes_uri=None,
+        timeseries_uri=None,
+    ):
         from pathlib import PurePosixPath
 
         uri_str = str(uri)
         if uri_str.startswith("s3://"):
             # S3 URI — skip local path validation
             self.data_source_dir = uri_str
+            if getattr(self.__class__, "_use_release_versioning", False):
+                self._bound_bucket, self._bound_prefix = _parse_s3_binding(
+                    uri_str
+                )
+            else:
+                self._bound_bucket = None
+                self._bound_prefix = None
         else:
             data_path = Path(uri_str)
             # Accept both POSIX (/data/hydro) and Windows (C:\data\hydro) absolute forms
@@ -157,6 +227,8 @@ class HydroDataset(ABC):
             self.data_source_dir = data_path
             if not self.data_source_dir.is_dir():
                 self.data_source_dir.mkdir(parents=True)
+            self._bound_bucket = None
+            self._bound_prefix = None
         if cache_path is None:
             from hydrodataset.configs.settings import get_cache_dir
 
@@ -165,6 +237,40 @@ class HydroDataset(ABC):
             self.cache_dir = Path(cache_path)
         if not self.cache_dir.is_dir():
             self.cache_dir.mkdir(parents=True)
+        self.release = validate_release_id(release) if release is not None else None
+        if (attributes_uri is None) != (timeseries_uri is None):
+            raise ValueError(
+                "attributes_uri and timeseries_uri must be provided together"
+            )
+        if attributes_uri is not None and not self._is_cloud():
+            raise ValueError(
+                "explicit attributes_uri/timeseries_uri require an s3:// uri"
+            )
+        if attributes_uri is not None and self.release is not None:
+            raise ValueError(
+                "attributes_uri/timeseries_uri cannot be combined with "
+                "release; bind the release path explicitly or use the "
+                "standard release layout"
+            )
+        for label, value in (
+            ("attributes_uri", attributes_uri),
+            ("timeseries_uri", timeseries_uri),
+        ):
+            if isinstance(value, str) and not value.startswith("s3://"):
+                raise ValueError(
+                    f"{label} must be an s3:// URI or a zarr store object"
+                )
+        self._attributes_uri = attributes_uri
+        self._timeseries_uri = timeseries_uri
+        # Explicitly bound component locations are read-only sources: never
+        # allow cache_*_to_zarr to overwrite a caller-provided store.
+        self.read_only = bool(read_only or attributes_uri is not None)
+        # Optional S3 connection settings for repositories other than the
+        # default one.  The bucket/prefix keys select the repository; the
+        # remaining keys are passed to s3fs/zarr.
+        self._storage_options = dict(storage_options) if storage_options else None
+        self._active_release_id = None
+        self._held_publish_lock = None
 
         # Merge static variable definitions
         self._static_variable_definitions = self._base_static_definitions.copy()
@@ -434,6 +540,38 @@ class HydroDataset(ABC):
                 continue
             root[name].attrs["units"] = lookup.get(name, default)
 
+    def _zarr_ensure_dynamic_vars(
+        self,
+        root,
+        var_names,
+        n: int,
+        nt: int,
+        chunk_b: int,
+        chunk_t: int,
+        dtype: str = "float64",
+    ):
+        """Create arrays absent from an existing resumable timeseries store.
+
+        Older stores were created with a smaller variable set.  When the
+        schema gains variables, ``mode="a"`` alone silently leaves them
+        missing, and the per-basin ``_progress`` flags make every batch look
+        complete.  Add the missing arrays and reset progress so the next run
+        fills them.
+        """
+        missing = [vn for vn in var_names if vn not in root]
+        for vn in missing:
+            arr = root.create_array(
+                vn,
+                shape=(n, nt),
+                chunks=(chunk_b, chunk_t),
+                dtype=dtype,
+                fill_value=np.nan,
+            )
+            arr.attrs["_ARRAY_DIMENSIONS"] = ["basin", "time"]
+        if missing and "_progress" in root:
+            root["_progress"][:] = 0
+        return missing
+
     def cache_attributes_xrdataset(self):
         if hasattr(self, "aqua_fetch"):
             df_attr = self.aqua_fetch.fetch_static_features()
@@ -476,6 +614,12 @@ class HydroDataset(ABC):
         Returns:
             An xarray Dataset containing the attribute data for the requested basins,
             with variables named using the standard names.
+
+        Raises:
+            StationNotFoundError: A requested basin is absent from the store.
+            VariableNotFoundError: A requested variable is unknown or absent.
+            DatasetPermissionError: The local cache or S3 store is not readable.
+            DatasetNotReadyError: The cache is missing and could not be prepared.
         """
         if not var_lst:
             return None
@@ -485,8 +629,11 @@ class HydroDataset(ABC):
         rename_map = {}
         for std_name in var_lst:
             if std_name not in self._static_variable_definitions:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard static variable."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard static variable.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="attributes",
                 )
             actual_var_name = self._static_variable_definitions[std_name][
                 "specific_name"
@@ -495,23 +642,33 @@ class HydroDataset(ABC):
             rename_map[actual_var_name] = std_name
 
         # 2. Read data from cache using actual variable names
-        attr_ds = self._load_attr_dataset()
+        try:
+            attr_ds = self._load_attr_dataset()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, "reading attribute data")
+            raise
 
         # 3. Select variables and basins
+        missing_actual = [
+            var for var in target_vars_to_fetch if var not in attr_ds.data_vars
+        ]
+        if missing_actual:
+            missing_std = [rename_map.get(var, var) for var in missing_actual]
+            raise VariableNotFoundError(
+                "The following variables are missing from the attribute cache: "
+                f"{missing_std}",
+                missing=missing_std,
+                dataset=self._release_dataset_id(),
+                kind="attributes",
+            )
+
         ds_subset = attr_ds[target_vars_to_fetch]
         if gage_id_lst is not None:
-            gage_id_lst = [str(gid) for gid in gage_id_lst]
-
-            # Intersect with available basins
-            available_basins = set(ds_subset["basin"].values.astype(str))
-            valid_gages = [g for g in gage_id_lst if str(g) in available_basins]
-            missing_gages = set(gage_id_lst) - set(valid_gages)
-
-            if missing_gages:
-                print(
-                    f"Warning: {len(missing_gages)} requested basins are missing from the attribute cache and will be skipped."
-                )
-
+            valid_gages = self._select_requested_basins(
+                ds_subset, gage_id_lst, kind="attributes"
+            )
             ds_selected = ds_subset.sel(basin=valid_gages)
         else:
             ds_selected = ds_subset
@@ -546,100 +703,621 @@ class HydroDataset(ABC):
     def _is_cloud(self) -> bool:
         return str(self.data_source_dir).startswith("s3://")
 
-    def _make_s3fs(self):
-        """Create an s3fs filesystem from storage.s3 in hydro_setting.yml."""
-        import s3fs
+    def _zarr_storage_config(self):
+        """Return ``(bucket, prefix, zarr_storage_options)`` for this reader."""
         from hydrodataset.configs.settings import get_s3_config
-        cfg = get_s3_config()
-        return s3fs.S3FileSystem(
-            key=cfg.get("access_key_id"),
-            secret=cfg.get("secret_access_key"),
-            endpoint_url=cfg.get("endpoint_url"),
-            config_kwargs={"s3": {"addressing_style": "virtual"}},
-        )
 
-    def _zarr_path_and_opts(self, zarr_name: str):
-        """Return (s3_uri, storage_options) for a zarr store on OSS.
-
-        zarr 3 manages its own async fs internally; passing storage_options
-        avoids the event-loop mismatch caused by mixing a sync s3fs with
-        zarr's internal async loop.
-        """
-        from hydrodataset.configs.settings import get_s3_config
         cfg = get_s3_config()
-        bucket = cfg["bucket"]
-        out = f"s3://{bucket}/zarr/{zarr_name}"
+        bucket = cfg.get("bucket")
+        prefix = cfg.get("prefix") or ""
+        # For release-aware readers the instance URI itself binds the storage
+        # root.  This is what lets CamelsUs("s3://other-bucket/prefix") point
+        # at an isolated repository instead of silently using the global
+        # settings bucket.  Legacy readers keep the historical config-based
+        # root because their URI includes dataset-specific subpaths.
+        bound_bucket = getattr(self, "_bound_bucket", None)
+        bound_prefix = getattr(self, "_bound_prefix", None)
+        if bound_bucket is not None:
+            bucket = bound_bucket
+            prefix = bound_prefix or ""
         opts = {
             "key": cfg.get("access_key_id"),
             "secret": cfg.get("secret_access_key"),
             "endpoint_url": cfg.get("endpoint_url"),
             "config_kwargs": {"s3": {"addressing_style": "virtual"}},
         }
+        if self._storage_options:
+            if self._storage_options.get("bucket"):
+                bucket = self._storage_options["bucket"]
+            if "prefix" in self._storage_options:
+                prefix = self._storage_options.get("prefix") or ""
+            opts.update(
+                {
+                    k: v
+                    for k, v in self._storage_options.items()
+                    if k not in ("bucket", "prefix")
+                }
+            )
+        if not bucket:
+            raise ReleaseError("S3 bucket is required for cloud reads")
+        return bucket, prefix, opts
+
+    def _make_s3fs(self):
+        """Create an s3fs filesystem from storage.s3 in hydro_setting.yml."""
+        import s3fs
+
+        _bucket, _prefix, opts = self._zarr_storage_config()
+        return s3fs.S3FileSystem(**opts)
+
+    def _release_dataset_id(self) -> str:
+        """Canonical dataset id for the release layout (e.g. ``camels_us``)."""
+        return getattr(
+            self.__class__,
+            "_dataset_id",
+            self.__class__.__module__.rsplit(".", 1)[-1],
+        )
+
+    def _resolve_release_id(self, *, write: bool = False):
+        """Resolve the release id for a cloud Zarr target.
+
+        Explicit ``release`` wins.  For reads, ``current.json`` is used when
+        present; for writes, a new publisher may omit ``release`` only when no
+        current release exists (the default release id is then used).
+        """
+        if self.release is not None:
+            return validate_release_id(self.release)
+        if self._active_release_id:
+            return self._active_release_id
+        if not (self._is_cloud() and self._use_release_versioning):
+            return None
+
+        bucket, prefix, _ = self._zarr_storage_config()
+        current = read_current_release(
+            self._make_s3fs(), bucket, prefix, self._release_dataset_id()
+        )
+        if write:
+            if current is not None:
+                raise ReleaseError(
+                    f"dataset {self._release_dataset_id()} already has current "
+                    f"release {current}; pass release='...' to publish a new "
+                    "immutable release"
+                )
+            release_id = default_release_id()
+            self._active_release_id = release_id
+            return release_id
+        if current is not None:
+            return current
+        if self.read_only:
+            raise ReleaseNotFoundError(
+                f"No current release pointer for {self._release_dataset_id()}"
+            )
+        return None
+
+    def _resolve_zarr_path(self, zarr_name: str, *, write: bool = False):
+        """Resolve a cloud Zarr target.
+
+        Returns ``(uri, storage_options, release_id, kind, use_release)``.
+        Datasets that have not opted into release versioning (or that have no
+        release pointer yet and are not read-only/explicitly pinned) keep using
+        the legacy ``zarr/<cache-name>.zarr`` location.
+        """
+        bucket, prefix, opts = self._zarr_storage_config()
+        prefix = str(prefix or "").strip("/")
+        prefix_root = f"{prefix}/" if prefix else ""
+        legacy = f"s3://{bucket}/{prefix_root}zarr/{zarr_name}"
+        kind = None
+        if zarr_name.endswith("_attributes.zarr"):
+            kind = "attributes"
+        elif zarr_name.endswith("_timeseries.zarr"):
+            kind = "timeseries"
+
+        explicit_uri = (
+            self._attributes_uri if kind == "attributes" else self._timeseries_uri
+        )
+        if explicit_uri is not None:
+            if write:
+                raise PermissionError(
+                    "explicit attributes_uri/timeseries_uri stores are read-only"
+                )
+            return (
+                explicit_uri,
+                opts,
+                self.release or self._active_release_id,
+                kind,
+                True,
+            )
+
+        if write and self.read_only:
+            raise PermissionError("read-only dataset instances cannot write Zarr")
+        if not (self._is_cloud() and self._use_release_versioning):
+            return legacy, opts, None, None, False
+        if kind is None:
+            return legacy, opts, None, None, False
+
+        release_id = self._resolve_release_id(write=write)
+        if release_id is None:
+            return legacy, opts, None, kind, False
+        paths = release_paths(
+            bucket, prefix, self._release_dataset_id(), release_id
+        )
+        if write and self._make_s3fs().exists(
+            paths[kind].removeprefix("s3://")
+        ):
+            raise ReleaseError(
+                f"release {release_id} is immutable: {kind}.zarr already "
+                f"exists at {paths[kind]}; publish a new release id instead"
+            )
+        return paths[kind], opts, release_id, kind, True
+
+    def _zarr_path_and_opts(self, zarr_name: str, *, write: bool = False):
+        """Return (s3_uri, storage_options) for a zarr store on OSS.
+
+        zarr 3 manages its own async fs internally; passing storage_options
+        avoids the event-loop mismatch caused by mixing a sync s3fs with
+        zarr's internal async loop.
+        """
+        out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
+            zarr_name, write=write
+        )
         return out, opts
 
-    def _open_zarr_pref_consolidated(self, out: str, opts: dict) -> xr.Dataset:
+    def _update_release_metadata(
+        self,
+        kind: str,
+        stations=None,
+        *,
+        variables=None,
+        time_axis=None,
+    ):
+        """Write manifest.json/current.json after a release-aware Zarr write."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            return None
+        release_id = self._resolve_release_id(write=True)
+        bucket, prefix, _ = self._zarr_storage_config()
+        return update_release_metadata(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+            kind=kind,
+            stations=stations,
+            upstream_version=getattr(self, "_upstream_version", None),
+            schema_version=getattr(
+                self, "_zarr_schema_version", ZARR_SCHEMA_VERSION
+            ),
+            variables=variables,
+            time_axis=time_axis,
+        )
+
+    @contextmanager
+    def publish_lock(
+        self,
+        release_id=None,
+        *,
+        ttl_seconds: int = 3600,
+        timeout: float = 0.0,
+        force: bool = False,
+    ):
+        """Hold the distributed publish lock for a CAMELS-US release.
+
+        Use this around a multi-step publication to keep the whole sequence
+        under one lock::
+
+            with ds.publish_lock("2026.12.2"):
+                ds.cache_attributes_to_zarr()
+                ds.cache_timeseries_to_zarr()
+
+        ``cache_*_to_zarr`` acquires the same lock automatically when called
+        directly, so nesting is safe.
+        """
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "publish_lock is only supported for release-aware cloud readers"
+            )
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot acquire a publish lock"
+            )
+        if release_id is None:
+            release_id = self._resolve_release_id(write=True)
+        else:
+            release_id = validate_release_id(release_id)
+            if self.release is not None and self.release != release_id:
+                raise ValueError(
+                    f"publish_lock release {release_id!r} does not match "
+                    f"the instance release {self.release!r}"
+                )
+            if (
+                self._active_release_id
+                and self._active_release_id != release_id
+            ):
+                raise ValueError(
+                    f"publish_lock release {release_id!r} does not match "
+                    f"the active release {self._active_release_id!r}"
+                )
+            if self.release is None:
+                self._active_release_id = release_id
+
+        held = getattr(self, "_held_publish_lock", None)
+        if held is not None:
+            if held.release_id == release_id:
+                yield held
+                return
+            raise ReleaseLockError(
+                f"This reader already holds the publish lock for "
+                f"{held.release_id!r}"
+            )
+
+        bucket, prefix, _ = self._zarr_storage_config()
+        lock = PublishLock(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+            ttl_seconds=ttl_seconds,
+        )
+        lock.acquire(timeout=timeout, force=force)
+        self._held_publish_lock = lock
+        try:
+            yield lock
+        finally:
+            try:
+                lock.release()
+            finally:
+                self._held_publish_lock = None
+
+    def force_unlock_release(self, release_id=None) -> None:
+        """Delete a stale publish lock after confirming no publisher runs."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "force_unlock_release is only supported for release-aware "
+                "cloud readers"
+            )
+        release_id = release_id or self.release or self.release_id
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        PublishLock(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+        ).force_unlock()
+
+    def verify_release(self, release_id=None) -> Dict[str, Any]:
+        """Verify the selected release's Zarr tree checksums and sidecars."""
+        if not (self._is_cloud() and self._use_release_versioning):
+            raise ReleaseError(
+                "verify_release is only supported for release-aware cloud readers"
+            )
+        if getattr(self, "_attributes_uri", None) is not None:
+            raise ReleaseError(
+                "verify_release is not available for explicitly bound "
+                "component stores"
+            )
+        release_id = release_id or self.release or self.release_id
+        if not release_id:
+            raise ReleaseError("No release selected")
+        release_id = validate_release_id(release_id)
+        bucket, prefix, _ = self._zarr_storage_config()
+        return verify_release_integrity(
+            self._make_s3fs(),
+            bucket=bucket,
+            prefix=prefix,
+            dataset_id=self._release_dataset_id(),
+            release_id=release_id,
+        )
+
+    @property
+    def release_id(self):
+        """Actual release id selected by this reader, or ``None`` for legacy."""
+        if getattr(self, "_attributes_uri", None) is not None:
+            return None
+        if not (self._is_cloud() and self._use_release_versioning):
+            return self.release
+        try:
+            return self._resolve_release_id(write=False)
+        except ReleaseError:
+            return self.release
+
+    @property
+    def manifest(self):
+        """Manifest of the selected cloud release, when available."""
+        if getattr(self, "_attributes_uri", None) is not None:
+            return None
+        if not (self._is_cloud() and self._use_release_versioning):
+            return None
+        release_id = self.release_id
+        if release_id is None:
+            return None
+        bucket, prefix, _ = self._zarr_storage_config()
+        return read_manifest(
+            self._make_s3fs(),
+            bucket,
+            prefix,
+            self._release_dataset_id(),
+            release_id,
+        )
+
+    def _read_cloud_zarr_object_ids(self, zarr_name: str):
+        """Read station ids from a cloud Zarr without creating or deleting it."""
+        import zarr as _zarr
+
+        try:
+            out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
+                zarr_name, write=False
+            )
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "resolving cloud Zarr location for station ids"
+            )
+            raise
+        try:
+            ds = self._open_zarr_pref_consolidated(out, opts)
+        except (_zarr.errors.GroupNotFoundError, FileNotFoundError):
+            return None
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "reading station ids from cloud Zarr"
+            )
+            raise
+        try:
+            if "basin" not in ds.coords and "basin" not in ds.dims:
+                return None
+            return np.array([str(s) for s in ds["basin"].values.astype(str)])
+        finally:
+            ds.close()
+
+    def _open_zarr_pref_consolidated(self, out, opts: dict) -> xr.Dataset:
         """Open a cloud zarr, preferring consolidated metadata (one GET) and
         falling back to unconsolidated for stores written before B. Both paths
         keep mask_and_scale=False so real 0/1970 values survive.
         """
+        kwargs = {"storage_options": opts} if isinstance(out, str) else {}
         try:
             return xr.open_zarr(
-                out, storage_options=opts, consolidated=True, mask_and_scale=False
+                out, consolidated=True, mask_and_scale=False, **kwargs
             )
-        except Exception:
+        except Exception as exc:
+            if is_permission_error(exc) or isinstance(exc, HydroDatasetError):
+                raise
             return xr.open_zarr(
-                out, storage_options=opts, consolidated=False, mask_and_scale=False
+                out, consolidated=False, mask_and_scale=False, **kwargs
             )
 
     # ── Cache loading hooks ───────────────────────────────────────────────────
 
+    def _load_cloud_zarr_or_generate(self, zarr_name: str, kind: str):
+        """Open a cloud Zarr, generating only for non-pinned legacy reads."""
+        import zarr as _zarr
+
+        try:
+            out, opts, release_id, _kind, use_release = self._resolve_zarr_path(
+                zarr_name, write=False
+            )
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, f"resolving cloud {kind} Zarr location"
+            )
+            raise
+        try:
+            return self._open_zarr_pref_consolidated(out, opts)
+        except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
+            current_release_missing = (
+                use_release
+                and self.release is None
+                and release_id != self._active_release_id
+            )
+            if (
+                self.read_only
+                or self.release is not None
+                or current_release_missing
+            ):
+                raise ReleaseNotReadyError(
+                    f"{kind} Zarr is not available for "
+                    f"{'release ' + str(release_id) if release_id else 'this dataset'}"
+                    f": {out}"
+                ) from err
+            print(f"{kind.capitalize()} zarr not found at {out}, generating...")
+            try:
+                if kind == "attributes":
+                    self.cache_attributes_to_zarr()
+                else:
+                    self.cache_timeseries_to_zarr()
+            except HydroDatasetError:
+                raise
+            except Exception as gen_err:
+                self._raise_if_permission_denied(
+                    gen_err, f"generating cloud {kind} Zarr"
+                )
+                if isinstance(gen_err, (FileNotFoundError, OSError)):
+                    error_cls = (
+                        ReleaseNotReadyError if use_release else DatasetNotReadyError
+                    )
+                    raise error_cls(
+                        f"{kind} Zarr is not ready at {out}; generation failed "
+                        f"({type(gen_err).__name__}).",
+                        dataset=self._release_dataset_id(),
+                        store=out,
+                    ) from gen_err
+                raise
+            out, opts, _release_id, _kind, _use_release = self._resolve_zarr_path(
+                zarr_name, write=False
+            )
+            try:
+                return self._open_zarr_pref_consolidated(out, opts)
+            except (_zarr.errors.GroupNotFoundError, FileNotFoundError) as err:
+                error_cls = (
+                    ReleaseNotReadyError if use_release else DatasetNotReadyError
+                )
+                raise error_cls(
+                    f"{kind} Zarr is not available after generation: {out}",
+                    dataset=self._release_dataset_id(),
+                    store=out,
+                ) from err
+            except HydroDatasetError:
+                raise
+            except Exception as exc:
+                self._raise_if_permission_denied(
+                    exc, f"opening cloud {kind} Zarr"
+                )
+                raise
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, f"opening cloud {kind} Zarr"
+            )
+            raise
+
     def _load_attr_dataset(self) -> xr.Dataset:
         """Load the attributes dataset. Cloud → zarr on OSS; local → NC cache."""
         if self._is_cloud():
-            import zarr as _zarr
-
             zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-            out, opts = self._zarr_path_and_opts(zarr_name)
-            try:
-                return self._open_zarr_pref_consolidated(out, opts)
-            except _zarr.errors.GroupNotFoundError:
-                print(f"Attributes zarr not found at {out}, generating...")
-                import s3fs as _s3fs
-                _fs = self._make_s3fs()
-                _raw = out.removeprefix("s3://")
-                if _fs.exists(_raw):
-                    _fs.rm(_raw, recursive=True)
-                self.cache_attributes_to_zarr()
-                return self._open_zarr_pref_consolidated(out, opts)
+            return self._load_cloud_zarr_or_generate(zarr_name, "attributes")
         attr_cache_file = self.cache_dir.joinpath(self._attributes_cache_filename)
-        try:
-            return xr.open_dataset(attr_cache_file)
-        except FileNotFoundError:
-            self.cache_attributes_xrdataset()
-            return xr.open_dataset(attr_cache_file)
+        return self._open_local_cache(
+            attr_cache_file,
+            kind="attributes",
+            generator=self.cache_attributes_xrdataset,
+            operation="reading local attribute cache",
+        )
 
     def _load_ts_dataset(self, **kwargs):
         """Load the timeseries dataset. Cloud → zarr on OSS; local → NC cache."""
         if self._is_cloud():
-            import zarr as _zarr
-
             zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-            out, opts = self._zarr_path_and_opts(zarr_name)
-            try:
-                return self._open_zarr_pref_consolidated(out, opts)
-            except _zarr.errors.GroupNotFoundError:
-                print(f"Timeseries zarr not found at {out}, generating...")
-                import s3fs as _s3fs
-                _fs = self._make_s3fs()
-                _raw = out.removeprefix("s3://")
-                if _fs.exists(_raw):
-                    _fs.rm(_raw, recursive=True)
-                self.cache_timeseries_to_zarr()
-                return self._open_zarr_pref_consolidated(out, opts)
+            return self._load_cloud_zarr_or_generate(zarr_name, "timeseries")
         ts_cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
-        if not os.path.isfile(ts_cache_file):
-            self.cache_timeseries_xrdataset()
-        return xr.open_dataset(ts_cache_file)
+        return self._open_local_cache(
+            ts_cache_file,
+            kind="timeseries",
+            generator=lambda: self.cache_timeseries_xrdataset(),
+            operation="reading local timeseries cache",
+        )
+
+    def _raise_if_permission_denied(self, exc: Exception, operation: str) -> None:
+        """Raise a typed permission error if ``exc`` is an ACL/S3 denial."""
+        translated = as_permission_error(
+            exc,
+            dataset=self._release_dataset_id(),
+            operation=operation,
+        )
+        if translated is not None:
+            raise translated from exc
+
+    def _open_local_cache(self, path, *, kind: str, generator, operation: str):
+        """Open a local NC cache, classifying missing/permission failures.
+
+        A missing cache is generated on demand.  If generation fails because
+        the raw data is absent, or if the expected cache still does not exist
+        afterwards, the caller gets ``DatasetNotReadyError``.  Filesystem
+        permission failures get ``DatasetPermissionError``.
+        """
+        try:
+            return xr.open_dataset(path)
+        except FileNotFoundError:
+            pass
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, operation)
+            if isinstance(exc, OSError):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache could not be opened at {path}.",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+        try:
+            generator()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, f"generating local {kind} cache")
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache is not available at {path}; "
+                    f"cache generation failed ({type(exc).__name__}).",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+        try:
+            return xr.open_dataset(path)
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, operation)
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    f"Local {kind} cache is not available at {path} after "
+                    "cache generation.",
+                    dataset=self._release_dataset_id(),
+                    store=str(path),
+                ) from exc
+            raise
+
+    def _select_requested_basins(
+        self, ds: xr.Dataset, gage_id_lst, *, kind: str
+    ) -> list:
+        """Return requested station ids, raising if any are absent."""
+        requested = list(dict.fromkeys(str(gid) for gid in gage_id_lst))
+        available = set(str(value) for value in ds["basin"].values)
+        missing = [gid for gid in requested if gid not in available]
+        if missing:
+            raise StationNotFoundError(
+                f"Requested station(s) not found in {kind} data: {missing}",
+                missing=missing,
+                dataset=self._release_dataset_id(),
+                kind=kind,
+            )
+        return requested
+
+    def _ensure_local_batch_files(self, pattern: str, *, generator) -> list:
+        """Return batch cache files, generating them on first use.
+
+        Missing/failed generation is reported as ``DatasetNotReadyError`` and
+        filesystem permission failures as ``DatasetPermissionError`` instead of
+        leaking a bare ``FileNotFoundError`` from a batch reader.
+        """
+        import glob
+
+        batch_files = sorted(glob.glob(pattern))
+        if batch_files:
+            return batch_files
+
+        print("No batch cache files found, starting cache creation...")
+        try:
+            generator()
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(
+                exc, "generating local timeseries batch cache"
+            )
+            if isinstance(exc, (FileNotFoundError, OSError)):
+                raise DatasetNotReadyError(
+                    "Timeseries batch cache could not be generated.",
+                    dataset=self._release_dataset_id(),
+                ) from exc
+            raise
+
+        batch_files = sorted(glob.glob(pattern))
+        if not batch_files:
+            raise DatasetNotReadyError(
+                "Timeseries batch cache is not available after generation.",
+                dataset=self._release_dataset_id(),
+            )
+        return batch_files
 
     def read_ts_xrdataset(
         self,
@@ -649,6 +1327,14 @@ class HydroDataset(ABC):
         sources: dict = None,
         **kwargs,
     ):
+        """Read time series with standardized variable and source names.
+
+        Raises:
+            StationNotFoundError: A requested basin is absent from the store.
+            VariableNotFoundError: A requested variable/source is unavailable.
+            DatasetPermissionError: The local cache or S3 store is not readable.
+            DatasetNotReadyError: The cache/release is missing or not ready.
+        """
         if (
             not hasattr(self, "_dynamic_variable_mapping")
             or not self._dynamic_variable_mapping
@@ -668,8 +1354,11 @@ class HydroDataset(ABC):
 
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
 
             mapping_info = self._dynamic_variable_mapping[std_name]
@@ -690,8 +1379,11 @@ class HydroDataset(ABC):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
 
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
@@ -700,29 +1392,32 @@ class HydroDataset(ABC):
                 rename_map[actual_var_name] = output_name
 
         # Read data from cache using actual variable names
-        ts = self._load_ts_dataset(**kwargs)
+        try:
+            ts = self._load_ts_dataset(**kwargs)
+        except HydroDatasetError:
+            raise
+        except Exception as exc:
+            self._raise_if_permission_denied(exc, "reading timeseries data")
+            raise
         missing_vars = [v for v in target_vars_to_fetch if v not in ts.data_vars]
         if missing_vars:
             # To provide a better error message, map back to standard names
-            reverse_rename_map = {v: k for k, v in rename_map.items()}
-            missing_std_vars = [reverse_rename_map.get(v, v) for v in missing_vars]
-            raise ValueError(
-                f"The following variables are missing from the cache file: {missing_std_vars}"
+            missing_std_vars = [rename_map.get(v, v) for v in missing_vars]
+            raise VariableNotFoundError(
+                "The following variables are missing from the cache file: "
+                f"{missing_std_vars}",
+                missing=missing_std_vars,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         ds_subset = ts[target_vars_to_fetch]
 
-        # Intersect requested gage_id_lst with available basins in the netcdf
-        available_basins = set(ds_subset["basin"].values.astype(str))
-        valid_gages = [g for g in gage_id_lst if str(g) in available_basins]
-        missing_gages = set(gage_id_lst) - set(valid_gages)
-
-        if missing_gages:
-            print(
-                f"Warning: {len(missing_gages)} requested basins are missing from the dataset cache and will be skipped."
-            )
-            # Optional: print first few missing IDs
-            # print(f"Missing IDs: {list(missing_gages)[:10]}...")
+        if gage_id_lst is None:
+            gage_id_lst = [str(gid) for gid in ds_subset["basin"].values]
+        valid_gages = self._select_requested_basins(
+            ds_subset, gage_id_lst, kind="timeseries"
+        )
 
         ds_selected = ds_subset.sel(
             basin=valid_gages, time=slice(t_range[0], t_range[1])

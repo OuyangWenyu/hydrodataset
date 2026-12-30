@@ -1,4 +1,5 @@
 import os
+from functools import wraps
 from pathlib import Path
 from typing import Optional
 
@@ -9,13 +10,32 @@ from tqdm import tqdm
 
 from aqua_fetch import CAMELS_US as _AquaFetchCAMELS_US
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.configs.release import ReleaseError, ReleaseNotReadyError
 
 # Import SEP constant for file path separators
 try:
     from aqua_fetch._backend import SEP
 except ImportError:
     import os
-    SEP = os.sep
+SEP = os.sep
+
+
+def _publish_locked(method):
+    """Serialize CAMELS-US Zarr publication under the distributed lock."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot write Zarr"
+            )
+        if not (self._is_cloud() and self._use_release_versioning):
+            return method(self, *args, **kwargs)
+        release_id = self._resolve_release_id(write=True)
+        with self.publish_lock(release_id):
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 # Define custom CAMELS_US class at module level to avoid pickle issues
@@ -109,10 +129,22 @@ class CAMELS_US(_AquaFetchCAMELS_US):
         # Rename columns according to standard names
         stn_df.rename(columns=self.dyn_map, inplace=True)
 
-        # Apply unit conversion factors
-        for col, fact in self.dyn_factors.items():
+        # Apply unit conversion factors.  Daymet reports vapor pressure in
+        # Pa under the historical vp_hpa column name; convert it to hPa so the
+        # name and unit agree with the rest of the dataset.
+        factors = self.dyn_factors.copy()
+        if self.data_source == "daymet":
+            factors["vp_hpa"] = 0.01
+        for col, fact in factors.items():
             if col in stn_df.columns:
                 stn_df[col] *= fact
+
+        # Daymet srad is averaged over the daylight period; derive the 24-h mean
+        # canonical feature (same as aqua-fetch 1.2.1).
+        if "swdownrad_wm2_daylight" in stn_df.columns and "dayl(s)" in stn_df.columns:
+            stn_df["swdownrad_wm2"] = (
+                stn_df["swdownrad_wm2_daylight"] * stn_df["dayl(s)"] / 86400.0
+            )
 
         return stn_df
 
@@ -125,8 +157,23 @@ class CamelsUs(HydroDataset):
     It also includes custom logic to read the PET variable from model output files.
     """
 
+    _use_release_versioning = True
+    _dataset_id = "camels_us"
+    _upstream_version = "v1.2"
+    _zarr_schema_version = 2
+
     def __init__(
-        self, uri: str, region: Optional[str] = None, download: bool = False, *, cache_path=None
+        self,
+        uri: str,
+        region: Optional[str] = None,
+        download: bool = False,
+        *,
+        cache_path=None,
+        release: Optional[str] = None,
+        read_only: bool = False,
+        storage_options: Optional[dict] = None,
+        attributes_uri: Optional[str] = None,
+        timeseries_uri: Optional[str] = None,
     ) -> None:
         """Initialize CAMELS_US dataset.
 
@@ -138,7 +185,15 @@ class CamelsUs(HydroDataset):
         """
         if not str(uri).startswith("s3://") and Path(uri).name == "CAMELS_US":
             uri = Path(uri).parent
-        super().__init__(uri, cache_path=cache_path)
+        super().__init__(
+            uri,
+            cache_path=cache_path,
+            release=release,
+            read_only=read_only,
+            storage_options=storage_options,
+            attributes_uri=attributes_uri,
+            timeseries_uri=timeseries_uri,
+        )
         self._explicit_cache = cache_path is not None
         self.region = "US" if region is None else region
 
@@ -151,7 +206,9 @@ class CamelsUs(HydroDataset):
         if self._is_cloud():
             raise AttributeError("AquaFetch requires a local CAMELS_US directory")
         if self._aqua_fetch is None:
-            self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=False)
+            self._aqua_fetch = CAMELS_US(
+                str(self.data_source_dir), download=False, to_netcdf=False
+            )
         return self._aqua_fetch
 
     @aqua_fetch.setter
@@ -162,12 +219,32 @@ class CamelsUs(HydroDataset):
         """Explicitly fetch missing CAMELS-US files to local storage."""
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
-        self._aqua_fetch = CAMELS_US(str(self.data_source_dir), download=True)
+        if self.read_only:
+            raise PermissionError("read-only dataset instances cannot download data")
+        self._aqua_fetch = CAMELS_US(
+            str(self.data_source_dir), download=True, to_netcdf=False
+        )
 
     def is_data_ready(self):
         """Check local raw layout or an explicitly bound cache, without fetching."""
         if self._is_cloud():
-            raise NotImplementedError("Only local CAMELS-US readiness is supported")
+            # Read-only cloud readiness only inspects the published Zarr
+            # coordinate; it never creates, deletes or downloads anything.
+            try:
+                ready = [
+                    self._read_cloud_zarr_object_ids(zarr_name) is not None
+                    for zarr_name in (
+                        self._attributes_cache_filename.replace(".nc", ".zarr"),
+                        self._timeseries_cache_filename.replace(".nc", ".zarr"),
+                    )
+                ]
+                if self._use_release_versioning:
+                    # A release (standard or explicitly bound) is ready only
+                    # when both required stores expose a station coordinate.
+                    return all(ready)
+                return any(ready)
+            except ReleaseError:
+                return False
         root = self.data_source_dir / "CAMELS_US"
         raw = root / "basin_timeseries_v1p2_metForcing_obsFlow" / "basin_dataset_public_v1p2"
         if (root / "camels_topo.txt").is_file() or (root / "static_features.csv").is_file():
@@ -210,6 +287,62 @@ class CamelsUs(HydroDataset):
         _exclude = {"06775500", "06846500", "09535100"}
 
         if self._is_cloud():
+            if self._use_release_versioning:
+                # With an explicit release (or read-only mode) station ids must
+                # come from the published Zarr itself: callers may have no
+                # permission on the raw USGS streamflow directory.
+                kind_names = (
+                    (
+                        "attributes",
+                        self._attributes_cache_filename.replace(".nc", ".zarr"),
+                    ),
+                    (
+                        "timeseries",
+                        self._timeseries_cache_filename.replace(".nc", ".zarr"),
+                    ),
+                )
+                ids_by_kind = {}
+                for kind, zarr_name in kind_names:
+                    ids = self._read_cloud_zarr_object_ids(zarr_name)
+                    if ids is not None:
+                        ids_by_kind[kind] = ids
+                try:
+                    selected_release = self.release_id
+                except ReleaseError:
+                    selected_release = None
+                strict = (
+                    self._attributes_uri is not None
+                    or self.read_only
+                    or self.release is not None
+                    or selected_release is not None
+                )
+                if strict:
+                    missing_kinds = [
+                        kind
+                        for kind, _ in kind_names
+                        if kind not in ids_by_kind
+                    ]
+                    if missing_kinds:
+                        raise ReleaseNotReadyError(
+                            "Release Zarr component(s) not ready for station "
+                            f"listing: {missing_kinds} (release={self.release!r})"
+                        )
+                    attr_ids = set(ids_by_kind["attributes"])
+                    ts_ids = set(ids_by_kind["timeseries"])
+                    if attr_ids != ts_ids:
+                        raise ReleaseNotReadyError(
+                            "Release attributes/timeseries Zarr stations "
+                            "differ; refusing to list stations from an "
+                            "inconsistent release"
+                        )
+                    ids = ids_by_kind["attributes"]
+                    return np.sort(
+                        np.array([s for s in ids if s not in _exclude])
+                    )
+                for ids in ids_by_kind.values():
+                    return np.sort(
+                        np.array([s for s in ids if s not in _exclude])
+                    )
             fs = self._make_s3fs()
             flow_dir = f"{uri}/{flow_suffix}"
 
@@ -416,8 +549,149 @@ class CamelsUs(HydroDataset):
         merged_ds.to_netcdf(cache_file, mode="w")
         print(f"Successfully saved final cache to: {cache_file}")
 
+    def _release_static_source_entries(self, name: str) -> list:
+        entries = set()
+        for std_name, definition in self._static_variable_definitions.items():
+            specific = definition["specific_name"]
+            candidates = {
+                specific,
+                self._clean_feature_names([specific])[0],
+            }
+            if name in candidates:
+                entries.add((str(std_name), "attributes"))
+        return [
+            {"standard_name": std_name, "source": source}
+            for std_name, source in sorted(entries)
+        ]
+
+    def _release_dynamic_source_entries(self, name: str) -> list:
+        entries = set()
+        for std_name, info in self._dynamic_variable_mapping.items():
+            for source, source_info in info.get("sources", {}).items():
+                specific = source_info["specific_name"]
+                candidates = {
+                    specific,
+                    self._clean_feature_names([specific])[0],
+                }
+                if name in candidates:
+                    entries.add((str(std_name), str(source)))
+        return [
+            {"standard_name": std_name, "source": source}
+            for std_name, source in sorted(entries)
+        ]
+
+    @staticmethod
+    def _release_variable_metadata(
+        array,
+        *,
+        source_entries: list,
+        missing_count: Optional[int],
+        total_count: Optional[int],
+    ) -> dict:
+        attrs = dict(array.attrs)
+        fill_value = attrs.get("_FillValue", attrs.get("missing_value"))
+        if fill_value is None:
+            fill_value = getattr(array, "fill_value", None)
+        if fill_value is not None:
+            if hasattr(fill_value, "item"):
+                try:
+                    fill_value = fill_value.item()
+                except Exception:
+                    fill_value = str(fill_value)
+            if not isinstance(fill_value, (str, int, float, bool)):
+                fill_value = str(fill_value)
+            if isinstance(fill_value, float) and np.isnan(fill_value):
+                fill_value = "NaN"
+        fraction = None
+        if missing_count is not None and total_count:
+            fraction = round(float(missing_count) / float(total_count), 8)
+        units = attrs.get("units")
+        return {
+            "dtype": str(array.dtype),
+            "dims": list(attrs.get("_ARRAY_DIMENSIONS", [])),
+            "units": units,
+            "units_status": (
+                "unknown"
+                if units in (None, "", "unknown", "undefined")
+                else "declared"
+            ),
+            "standard_names": sorted(
+                {entry["standard_name"] for entry in source_entries}
+            ),
+            "sources": source_entries,
+            "missing": {
+                "count": missing_count,
+                "fraction": fraction,
+                "fill_value": fill_value,
+            },
+        }
+
+    def _release_attribute_variables(self, root, frame: pd.DataFrame) -> dict:
+        variables = {}
+        for name in sorted(root.array_keys()):
+            if name in ("basin", "time", "_progress"):
+                continue
+            missing_count = None
+            total_count = None
+            if name in frame.columns:
+                missing_count = int(frame[name].isna().sum())
+                total_count = len(frame)
+            variables[name] = self._release_variable_metadata(
+                root[name],
+                source_entries=self._release_static_source_entries(name),
+                missing_count=missing_count,
+                total_count=total_count,
+            )
+        return variables
+
+    def _release_timeseries_variables(
+        self,
+        root,
+        ds_vars: dict,
+        missing_counts: dict,
+    ) -> dict:
+        variables = {}
+        for name, da in ds_vars.items():
+            variables[name] = self._release_variable_metadata(
+                root[name],
+                source_entries=self._release_dynamic_source_entries(name),
+                missing_count=missing_counts.get(name),
+                total_count=int(da.size),
+            )
+        return variables
+
+    @staticmethod
+    def _release_time_axis(times) -> dict:
+        index = pd.DatetimeIndex(times)
+        if len(index) == 0:
+            return {
+                "start": None,
+                "end": None,
+                "length": 0,
+                "step": None,
+                "coordinate_units": "nanoseconds since 1970-01-01",
+            }
+        step = None
+        if len(index) > 1:
+            step = pd.Timedelta(index[1] - index[0]).isoformat()
+        return {
+            "start": index[0].isoformat(),
+            "end": index[-1].isoformat(),
+            "length": len(index),
+            "step": step,
+            "coordinate_units": "nanoseconds since 1970-01-01",
+        }
+
+    @_publish_locked
     def cache_attributes_to_zarr(self) -> None:
         """Read raw CAMELS-US txt files from OSS and write attributes zarr to OSS."""
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot write Zarr"
+            )
+        zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
+        # Resolve/validate the release target before touching raw objects.
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
         raw_dir = f"{uri}/CAMELS_US"
@@ -442,16 +716,37 @@ class CamelsUs(HydroDataset):
             "slope_mean": "slope_mkm-1",
         }, inplace=True)
         static.columns = self._clean_feature_names(static.columns)
-        zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
 
         import zarr
         ids = static.index.tolist()
         n = len(ids)
-        root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
+        try:
+            root = zarr.open_group(
+                out, mode="w-", storage_options=opts, zarr_format=2
+            )
+        except FileExistsError as exc:
+            raise ReleaseError(
+                f"release target already exists and is immutable: {out}"
+            ) from exc
         for col in static.columns:
             vals = static[col].values.astype(str) if static[col].dtype == object else static[col].values
-            arr = root.create_array(col, shape=(n,), chunks=(n,), dtype=vals.dtype)
+            fill_value = (
+                np.nan
+                if np.issubdtype(vals.dtype, np.floating)
+                else None
+            )
+            create_kwargs = (
+                {"fill_value": fill_value}
+                if fill_value is not None
+                else {}
+            )
+            arr = root.create_array(
+                col,
+                shape=(n,),
+                chunks=(n,),
+                dtype=vals.dtype,
+                **create_kwargs,
+            )
             arr[:] = vals
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
         basin_arr = root.create_array("basin", shape=(n,), chunks=(n,), dtype=str)
@@ -460,12 +755,25 @@ class CamelsUs(HydroDataset):
         root.attrs["coordinates"] = "basin"
         self._write_zarr_units(root, "static")
         zarr.consolidate_metadata(root.store)
+        self._update_release_metadata(
+            "attributes",
+            stations=ids,
+            variables=self._release_attribute_variables(root, static),
+        )
         print(f"Attributes zarr written to: {out}")
 
+    @_publish_locked
     def cache_timeseries_to_zarr(self) -> None:
         """Read raw CAMELS-US txt timeseries from OSS and write chunked zarr to OSS."""
         import zarr
 
+        if self.read_only:
+            raise PermissionError(
+                "read-only dataset instances cannot write Zarr"
+            )
+        zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
+        # Resolve/validate the release target before touching raw objects.
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
         ts_base = "/".join([
@@ -506,7 +814,7 @@ class CamelsUs(HydroDataset):
         # Rename to match _dynamic_variable_mapping specific names so reading works without remapping
         _fm_rename = {
             "prcp_mm": "pcp_mm",
-            "srad_wm2": "solrad_wm2",
+            "srad_wm2": "swdownrad_wm2_daylight",
             "tmax_c": "airtemp_c_max",
             "tmin_c": "airtemp_c_min",
             "vp_pa": "vp_hpa",
@@ -583,8 +891,15 @@ class CamelsUs(HydroDataset):
         # Restrict to the station list read_object_ids() returns. It drops the
         # three non-CAMELS gauges, but the raw usgs_streamflow listing still has
         # their files, so without this the zarr basin axis gains 3 extra basins
-        # and stops matching the local NC cache and the attributes zarr.
-        allowed = set(self.read_object_ids().tolist())
+        # and stops matching the local NC cache and the attributes zarr.  Use
+        # the raw listing here because during publication an explicit new
+        # release has no Zarr coordinate yet (read_object_ids is strictly
+        # read-only for pinned releases).
+        allowed = {
+            station
+            for station in flow_records
+            if station not in {"06775500", "06846500", "09535100"}
+        }
         flow_records = {s: v for s, v in flow_records.items() if s in allowed}
         for raw_vn in _fm_raw:
             fm_cols[raw_vn] = {s: v for s, v in fm_cols[raw_vn].items() if s in allowed}
@@ -606,6 +921,13 @@ class CamelsUs(HydroDataset):
                     fm_cols[raw_vn].get(s, pd.Series(np.nan, index=all_times)).reindex(all_times).values,
                     dims=["time"], coords={"time": all_times})
                  for s in stations], dim="basin")
+        # Daymet vp(Pa) must be converted before it is stored as vp_hpa.
+        ds_vars["vp_hpa"] = ds_vars["vp_hpa"] / 100.0
+        # Daymet srad is a daylight-period mean; derive the 24-h mean to match
+        # the local cache and aqua-fetch 1.2.1 canonical feature names/values.
+        ds_vars["swdownrad_wm2"] = (
+            ds_vars["swdownrad_wm2_daylight"] * ds_vars["dayl"] / 86400.0
+        )
         # PET/ET keep their raw names so read_ts_xrdataset (which matches on the
         # specific_name "PET"/"ET" verbatim) finds them, matching the local NC.
         for name, records in (("PET", pet_records), ("ET", et_records)):
@@ -618,17 +940,33 @@ class CamelsUs(HydroDataset):
         nb, nt = len(stations), len(all_times)
         # Encode time as int64 nanoseconds so xr.open_zarr decodes it as datetime64
         times_ns = pd.DatetimeIndex(all_times).asi8
+        missing_counts = {}
+        for name, da in ds_vars.items():
+            values = da.values
+            if np.issubdtype(values.dtype, np.number):
+                missing_counts[name] = int(np.isnan(values).sum())
+            else:
+                missing_counts[name] = int(pd.isna(values).sum())
 
-        import zarr
-        zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
-        root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
+        try:
+            root = zarr.open_group(
+                out, mode="w-", storage_options=opts, zarr_format=2
+            )
+        except FileExistsError as exc:
+            raise ReleaseError(
+                f"release target already exists and is immutable: {out}"
+            ) from exc
 
         for name, da in ds_vars.items():
             # All basins in one basin-chunk, 10-year time chunks (~18.8 MiB/chunk):
             # near-peak throughput without over-fetching on partial-time reads.
-            arr = root.create_array(name, shape=(nb, nt),
-                                    chunks=(nb, 3650), dtype="float64")
+            arr = root.create_array(
+                name,
+                shape=(nb, nt),
+                chunks=(nb, 3650),
+                dtype="float64",
+                fill_value=np.nan,
+            )
             arr[:] = da.values
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin", "time"]
 
@@ -650,6 +988,14 @@ class CamelsUs(HydroDataset):
             if name in list(root.array_keys()):
                 root[name].attrs["units"] = "mm/day"
         zarr.consolidate_metadata(root.store)
+        self._update_release_metadata(
+            "timeseries",
+            stations=stations,
+            variables=self._release_timeseries_variables(
+                root, ds_vars, missing_counts
+            ),
+            time_axis=self._release_time_axis(all_times),
+        )
         print(f"Timeseries zarr written to: {out}")
 
     _subclass_static_definitions = {
@@ -684,61 +1030,55 @@ class CamelsUs(HydroDataset):
             "default_source": "usgs",
             "sources": {"usgs": {"specific_name": "q_cms_obs", "unit": "m^3/s"}},
         },
-        # TODO: For maurer and nldas, we have not checked the specific names and units.
         StandardVariable.PRECIPITATION: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "pcp_mm", "unit": "mm/day"},
-                "maurer": {"specific_name": "prcp_maurer", "unit": "mm/day"},
-                "nldas": {"specific_name": "prcp_nldas", "unit": "mm/day"},
             },
         },
         StandardVariable.TEMPERATURE_MAX: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "airtemp_c_max", "unit": "°C"},
-                "maurer": {"specific_name": "tmax_maurer", "unit": "°C"},
-                "nldas": {"specific_name": "tmax_nldas", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MIN: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "airtemp_c_min", "unit": "°C"},
-                "maurer": {"specific_name": "tmin_maurer", "unit": "°C"},
-                "nldas": {"specific_name": "tmin_nldas", "unit": "°C"},
             },
         },
         StandardVariable.DAYLIGHT_DURATION: {
             "default_source": "daymet",
             "sources": {
                 "daymet": {"specific_name": "dayl", "unit": "s"},
-                "maurer": {"specific_name": "dayl_maurer", "unit": "s"},
-                "nldas": {"specific_name": "dayl_nldas", "unit": "s"},
             },
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "daymet",
             "sources": {
-                "daymet": {"specific_name": "solrad_wm2", "unit": "W/m^2"},
-                "maurer": {"specific_name": "srad_maurer", "unit": "W/m^2"},
-                "nldas": {"specific_name": "srad_nldas", "unit": "W/m^2"},
+                "daymet": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
+            },
+        },
+        StandardVariable.SOLAR_RADIATION_DAYLIGHT: {
+            "default_source": "daymet",
+            "sources": {
+                "daymet": {"specific_name": "swdownrad_wm2_daylight", "unit": "W/m^2"},
             },
         },
         StandardVariable.SNOW_WATER_EQUIVALENT: {
             "default_source": "daymet",
             "sources": {
-                "daymet": {"specific_name": "swe_mm", "unit": "mm/day"},
-                "maurer": {"specific_name": "swe_maurer", "unit": "mm/day"},
-                "nldas": {"specific_name": "swe_nldas", "unit": "mm/day"},
+                # Daymet header is "swe(mm)"; it is a state, not a daily rate.
+                "daymet": {"specific_name": "swe_mm", "unit": "mm"},
             },
         },
         StandardVariable.VAPOR_PRESSURE: {
             "default_source": "daymet",
             "sources": {
+                # Daymet reports vp in Pa; local reader and Zarr writer
+                # convert it to hPa under the historical vp_hpa name.
                 "daymet": {"specific_name": "vp_hpa", "unit": "hPa"},
-                "maurer": {"specific_name": "vp_maurer", "unit": "hPa"},
-                "nldas": {"specific_name": "vp_nldas", "unit": "hPa"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {

@@ -12,53 +12,14 @@ from aqua_fetch.utils import validate_attributes
 # Define custom LamaHIce class at module level to avoid pickle issues
 # Named LamaHIce to maintain compatibility with file naming conventions
 class LamaHIce(_AquaFetchLamaHIce):
-    """
-    Custom LamaHIce class that overrides URL and methods for new dataset version
-    """
-
-    # Override URL at class level
-    url = {
-        "Caravan_extension_lamahice.zip": "https://www.hydroshare.org/resource/705d69c0f77c48538d83cf383f8c63d6/data/contents/LamaH-Ice_Caravan_Extension_v15.zip",
-        "lamah_ice.zip": "https://www.hydroshare.org/resource/705d69c0f77c48538d83cf383f8c63d6/data/contents/lamah_ice.zip",
-        "lamah_ice_hourly.zip": "https://www.hydroshare.org/resource/705d69c0f77c48538d83cf383f8c63d6/data/contents/lamah_ice_hourly.zip",
-    }
-
-    def __init__(
-        self,
-        path=None,
-        overwrite=False,
-        *,
-        timestep: str = "D",
-        data_type: str = "total_upstrm",
-        to_netcdf: bool = False,
-        **kwargs,
-    ):
-        """Override __init__ to handle updated URL structure"""
-        # don't download hourly data if timestep is daily
-        if timestep == "D" and "lamah_ice_hourly.zip" in self.url:
-            self.url.pop("lamah_ice_hourly.zip")
-        # hourly timestep doesn't need the daily Caravan extension
-        if timestep == "H" and "Caravan_extension_lamahice.zip" in self.url:
-            self.url.pop("Caravan_extension_lamahice.zip")
-
-        # Call parent class __init__
-        super().__init__(
-            path=path,
-            timestep=timestep,
-            data_type=data_type,
-            overwrite=overwrite,
-            to_netcdf=to_netcdf,
-            **kwargs,
-        )
+    """LamaH-Ice reader with all static features selected by default."""
 
     def fetch_static_features(
         self,
         stations: Union[str, list] = "all",
         static_features: Union[str, list] = "all",
     ) -> pd.DataFrame:
-        """
-        Fetches static features of one or more stations with default 'all'
-        """
+        """Fetches static features of one or more stations with default 'all'."""
         df = self.static_data()
         df.index = df.index.astype(str)
 
@@ -126,6 +87,8 @@ class LamahIce(HydroDataset):
         "prec": "pcp_mm",
         "pet": "pet_mm",
         "ref_et_rav": "ref_et_mm",
+        "surf_net_solar_rad_mean": "swnetrad_wm2",
+        "surf_net_solar_rad_max": "swnetrad_wm2_max",
     }
 
     def read_object_ids(self) -> np.ndarray:
@@ -166,6 +129,9 @@ class LamahIce(HydroDataset):
         g = _read(self._GAUGE_ATTR_REL, "Gauge_attributes.csv")
         hidx = _read(self._GAUGE_ATTR_REL, "hydro_indices_1981_2018.csv")
         gauge = pd.concat([g, hidx], axis=1)
+        # AquaFetch 1.2.1 suffixes every gauge-level attribute with _gauge
+        # before applying _STATIC_RENAME (lat_gauge -> lat, lon_gauge -> long).
+        gauge.columns = [c + "_gauge" for c in gauge.columns]
 
         static = pd.concat([basin, gauge], axis=1)
         static = static.loc[~static.index.duplicated(keep="first")]
@@ -174,7 +140,7 @@ class LamahIce(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -241,7 +207,7 @@ class LamahIce(HydroDataset):
                     data[vn][i] = pd.to_numeric(df[vn], errors="coerce").values
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in cleaned_var_lst:
@@ -271,7 +237,7 @@ class LamahIce(HydroDataset):
 
     @property
     def default_t_range(self):
-        return ["1950-01-01", "2021-12-31"]
+        return ["1932-09-01", "2024-09-30"]
 
     # Define standardized static variable mappings
     # Based on aqua_fetch LamaHIce static_map
@@ -379,7 +345,7 @@ class LamahIce(HydroDataset):
             "default_source": "lamah_ice",
             "sources": {
                 "lamah_ice": {
-                    "specific_name": "surf_net_solar_rad_mean",
+                    "specific_name": "swnetrad_wm2",
                     "unit": "W/m^2",
                 },
                 "rav": {"specific_name": "surf_dwn_solar_rad_rav", "unit": "W/m^2"},
@@ -397,7 +363,7 @@ class LamahIce(HydroDataset):
             "default_source": "lamah_ice",
             "sources": {
                 "lamah_ice": {
-                    "specific_name": "surf_net_solar_rad_max",
+                    "specific_name": "swnetrad_wm2_max",
                     "unit": "W/m^2",
                 }
             },

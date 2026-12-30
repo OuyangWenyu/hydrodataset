@@ -6,8 +6,162 @@ import xarray as xr
 import os
 from tqdm import tqdm
 
-from aqua_fetch import HYSETS
+from aqua_fetch import HYSETS as _AquaHysets
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
+
+
+class HYSETS(_AquaHysets):
+    """Aqua-fetch HYSETS reader with a memory-bounded cache transform.
+
+    The upstream ``transform`` stacks all watershed arrays into one
+    ``(watershed, time, dynamic_features)`` array before writing the
+    transformed NetCDF cache. The output format is kept compatible, but the
+    arrays are read and written in chunks so the full cube is never resident
+    in memory at once.
+    """
+
+    @property
+    def dyn_factors(self):
+        factors = super().dyn_factors.copy()
+        # aqua-fetch names the source variable airpres_hpa but stores Pa and
+        # does not scale it.  Convert Pa -> hPa for the local cache.
+        factors["airpres_hpa"] = 0.01
+        return factors
+
+    def transform(self, fname: str):
+        import netCDF4 as nc
+
+        fpath = os.path.join(self.path, fname)
+        outpath = os.path.join(self.path, f"{fname.split('.')[0]}1.nc")
+        tmp_path = f"{outpath}.part"
+
+        if self.verbosity:
+            print(f"transforming {fname} (chunked)")
+
+        try:
+            with nc.Dataset(fpath, "r") as src:
+                dyn_vars = [
+                    name
+                    for name, var in src.variables.items()
+                    if len(var.dimensions) == 2
+                ]
+                if not dyn_vars:
+                    raise ValueError(f"No 2-D variables found in {fpath}")
+
+                first = src.variables[dyn_vars[0]]
+                dims = first.dimensions
+                if len(dims) != 2 or dims[1] != "time":
+                    raise ValueError(
+                        f"Unexpected HYSETS raw layout for {dyn_vars[0]}: {dims}"
+                    )
+                ns = src.dimensions[dims[0]].size
+                nt = src.dimensions["time"].size
+                nf = len(dyn_vars)
+
+                # Prefer the source HDF5 chunk shape so reads stay aligned.
+                chunking = first.chunking()
+                if isinstance(chunking, (list, tuple)) and len(chunking) == 2:
+                    cs, ct = int(chunking[0]), int(chunking[1])
+                    if cs <= 0 or cs > ns:
+                        cs = min(ns, 1024)
+                    if ct <= 0 or ct > nt:
+                        ct = min(nt, 1024)
+                else:
+                    cs, ct = min(ns, 1024), min(nt, 1024)
+
+                # Bound one temporary (station, time, feature) block to ~512 MB.
+                max_elems = 128 * 1024 * 1024
+                while cs * ct * nf > max_elems:
+                    if ct > 1:
+                        ct = max(1, ct // 2)
+                    elif cs > 1:
+                        cs = max(1, cs // 2)
+                    else:
+                        break
+
+                if self.verbosity:
+                    print(
+                        f"  chunked transform: {ns} stations x {nt} time x "
+                        f"{nf} features; chunks=({cs}, {ct})"
+                    )
+
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+
+                with nc.Dataset(tmp_path, "w", format="NETCDF4") as out:
+                    out.createDimension("time", nt)
+                    out.createDimension("dynamic_features", nf)
+
+                    time_src = src.variables["time"]
+                    tvals = np.asarray(time_src[:])
+                    if (
+                        np.issubdtype(tvals.dtype, np.floating)
+                        and np.all(np.isfinite(tvals))
+                        and np.all(tvals == np.round(tvals))
+                    ):
+                        tvals_out = tvals.astype(np.int64)
+                        t_dtype = "i8"
+                    else:
+                        tvals_out = tvals
+                        t_dtype = tvals.dtype
+                    tvar = out.createVariable("time", t_dtype, ("time",))
+                    tvar[:] = tvals_out
+                    for attr in ("units", "calendar"):
+                        if attr in time_src.ncattrs():
+                            tvar.setncattr(attr, time_src.getncattr(attr))
+
+                    fvar = out.createVariable(
+                        "dynamic_features", str, ("dynamic_features",)
+                    )
+                    fvar[:] = np.asarray(dyn_vars, dtype=object)
+
+                    out_chunk_t = min(ct, nt)
+                    station_vars = [
+                        out.createVariable(
+                            str(i),
+                            "f4",
+                            ("time", "dynamic_features"),
+                            zlib=True,
+                            complevel=3,
+                            least_significant_digit=self.LSD,
+                            fill_value=np.float32(np.nan),
+                            chunksizes=(out_chunk_t, nf),
+                            chunk_cache=65536,
+                        )
+                        for i in range(ns)
+                    ]
+
+                    for s0 in range(0, ns, cs):
+                        s1 = min(s0 + cs, ns)
+                        for t0 in range(0, nt, ct):
+                            t1 = min(t0 + ct, nt)
+                            block = np.empty(
+                                (s1 - s0, t1 - t0, nf), dtype=np.float32
+                            )
+                            for fi, name in enumerate(dyn_vars):
+                                block[:, :, fi] = src.variables[name][
+                                    s0:s1, t0:t1
+                                ]
+                            for j in range(s1 - s0):
+                                station_vars[s0 + j][t0:t1, :] = block[j]
+
+                    if self.verbosity:
+                        print(f"saving as {outpath}")
+
+            os.replace(tmp_path, outpath)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
 
 
 class Hysets(HydroDataset):
@@ -66,14 +220,26 @@ class Hysets(HydroDataset):
         "snow_water_equivalent": "swe_mm",
         "snowfall": "snowfall_mm",
         "snowmelt": "snowmelt_mm",
-        "surface_downwards_solar_radiation": "solrad_wm2",
+        "surface_downwards_solar_radiation": "swdownrad_wm2",
         "surface_downwards_thermal_radiation": "lwdownrad_wm2",
-        "surface_net_solar_radiation": "solradnet_wm2",
+        "surface_net_solar_radiation": "swnetrad_wm2",
+        # aqua-fetch warns that the ERA5 copy of this variable is defective
+        # (mostly zeros, never negative); it is served as published, not patched.
         "surface_net_thermal_radiation": "lwnetrad_wm2",
         "surface_pressure": "airpres_hpa",
         "surface_runoff": "q_mm_obs",
         "total_cloud_cover": "cloudcover",
         "total_precipitation": "pcp_mm",
+    }
+    # AquaFetch HYSETS.dyn_factors: the ERA5 radiation columns are accumulated
+    # in J m-2 day-1. h5py reads them raw, so the cloud zarr cache must apply
+    # the same conversion to W m-2 that aqua-fetch applies to local data.
+    _DYN_FACTORS = {
+        "surface_pressure": 0.01,  # Pa (source) -> hPa (airpres_hpa)
+        "surface_downwards_solar_radiation": 1.0 / 86400.0,
+        "surface_downwards_thermal_radiation": 1.0 / 86400.0,
+        "surface_net_solar_radiation": 1.0 / 86400.0,
+        "surface_net_thermal_radiation": 1.0 / 86400.0,
     }
 
     def read_object_ids(self) -> np.ndarray:
@@ -101,7 +267,7 @@ class Hysets(HydroDataset):
         static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -130,14 +296,18 @@ class Hysets(HydroDataset):
         nt = len(all_times)
         times_ns = all_times.asi8
 
+        # Match the local cache, which contains every aqua-fetch dynamic
+        # feature (20 variables), not only the ones exposed through
+        # StandardVariable.  snowfall_mm, snowmelt_mm and cloudcover have no
+        # standard mapping but are still part of the dataset schema.
         cleaned_var_lst = []
-        for info in self._dynamic_variable_mapping.values():
-            for s in info["sources"].values():
-                if s["specific_name"] not in cleaned_var_lst:
-                    cleaned_var_lst.append(s["specific_name"])
+        for raw_feat in self._DYN_RENAME:
+            cleaned = self._clean_feature_names([self._DYN_RENAME[raw_feat]])[0]
+            if cleaned not in cleaned_var_lst:
+                cleaned_var_lst.append(cleaned)
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         chunk_b = min(batch_size, n)
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -158,6 +328,10 @@ class Hysets(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         # Open the 13 GB ERA5 NetCDF over S3 with h5py directly.  xr.open_dataset
@@ -184,10 +358,12 @@ class Hysets(HydroDataset):
             )
         # map each raw feature column index -> cleaned specific name
         feat_targets = {}  # col_index -> cleaned name (only mapped ones)
+        feat_factors = {}  # col_index -> unit conversion factor
         for idx, feat in enumerate(raw_feats):
             cleaned = self._clean_feature_names([self._DYN_RENAME.get(feat, feat)])[0]
             if cleaned in cleaned_var_lst:
                 feat_targets[idx] = cleaned
+                feat_factors[idx] = self._DYN_FACTORS.get(feat, 1.0)
         print(f"  opened. {n} stations x {nt} timesteps x {len(feat_targets)} vars", flush=True)
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -204,7 +380,11 @@ class Hysets(HydroDataset):
                 try:
                     arr = h5[var][:]  # (nt, n_features), positional time
                     for idx, vn in feat_targets.items():
-                        buffers[vn][j] = arr[:, idx].astype("float64")
+                        values = arr[:, idx].astype("float64")
+                        factor = feat_factors[idx]
+                        if factor != 1.0:
+                            values *= factor
+                        buffers[vn][j] = values
                 except Exception as e:
                     print(f"  WARN {stn}: {e}", flush=True)
             for vn in cleaned_var_lst:
@@ -333,8 +513,8 @@ class Hysets(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "solrad_wm2", "unit": "W/m^2"},
-                "net": {"specific_name": "solradnet_wm2", "unit": "W/m^2"},
+                "observations": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
+                "net": {"specific_name": "swnetrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.EVAPORATION: {
@@ -351,6 +531,8 @@ class Hysets(HydroDataset):
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "observations",
             "sources": {
+                # Local reader and Zarr writer convert the source Pa values
+                # to hPa under the historical airpres_hpa name.
                 "observations": {"specific_name": "airpres_hpa", "unit": "hPa"}
             },
         },
@@ -502,8 +684,11 @@ class Hysets(HydroDataset):
         rename_map = {}
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
             mapping_info = self._dynamic_variable_mapping[std_name]
             is_explicit_source = sources and std_name in sources
@@ -520,8 +705,11 @@ class Hysets(HydroDataset):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
                 target_vars_to_fetch.append(actual_var_name)
@@ -531,22 +719,21 @@ class Hysets(HydroDataset):
         import glob
 
         batch_pattern = str(self.cache_dir / "batch*_hysets_timeseries.nc")
-        batch_files = sorted(glob.glob(batch_pattern))
-        if not batch_files:
-            print("No batch cache files found, starting cache creation...")
-            self.cache_timeseries_xrdataset()
-            batch_files = sorted(glob.glob(batch_pattern))
-            if not batch_files:
-                raise FileNotFoundError("Cache creation failed, no batch files found")
+        batch_files = self._ensure_local_batch_files(
+            batch_pattern, generator=self.cache_timeseries_xrdataset
+        )
 
         if gage_id_lst is None:
             gage_id_lst = self.read_object_ids().tolist()
         gage_id_lst = [str(gid) for gid in gage_id_lst]
 
         relevant_datasets = []
+        opened_any = False
+        batch_errors = []
         for batch_file in batch_files:
             try:
                 ds_batch = xr.open_dataset(batch_file)
+                opened_any = True
                 batch_basins = [str(b) for b in ds_batch.basin.values]
                 common_basins = list(set(gage_id_lst) & set(batch_basins))
                 if common_basins:
@@ -555,21 +742,51 @@ class Hysets(HydroDataset):
                     ]
                     if missing_vars:
                         ds_batch.close()
-                        raise ValueError(
-                            f"Batch {os.path.basename(batch_file)} missing: {missing_vars}"
+                        reverse_rename_map = {
+                            actual: standard
+                            for actual, standard in rename_map.items()
+                        }
+                        missing_std = [
+                            reverse_rename_map.get(var, var)
+                            for var in missing_vars
+                        ]
+                        raise VariableNotFoundError(
+                            f"Batch {os.path.basename(batch_file)} missing: {missing_std}",
+                            missing=missing_std,
+                            dataset=self._release_dataset_id(),
+                            kind="timeseries",
                         )
                     ds_selected = ds_batch[target_vars_to_fetch].sel(
                         basin=common_basins, time=slice(t_range[0], t_range[1])
                     )
                     relevant_datasets.append(ds_selected)
                 ds_batch.close()
+            except VariableNotFoundError:
+                raise
+            except PermissionError as e:
+                raise DatasetPermissionError(
+                    f"Permission denied while reading batch file "
+                    f"{os.path.basename(batch_file)}.",
+                    dataset=self._release_dataset_id(),
+                    operation="reading timeseries batch cache",
+                ) from e
             except Exception as e:
+                batch_errors.append(e)
                 print(f"Failed to read batch file {batch_file}: {e}")
                 continue
 
         if not relevant_datasets:
-            raise ValueError(
-                f"Specified stations not found in any batch files: {gage_id_lst}"
+            if batch_errors and not opened_any:
+                raise DatasetNotReadyError(
+                    "No timeseries batch cache could be opened: "
+                    f"{[os.path.basename(f) for f in batch_files]}.",
+                    dataset=self._release_dataset_id(),
+                ) from batch_errors[0]
+            raise StationNotFoundError(
+                f"Specified stations not found in any batch files: {gage_id_lst}",
+                missing=gage_id_lst,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
         if len(relevant_datasets) == 1:
             final_ds = relevant_datasets[0]
@@ -578,6 +795,15 @@ class Hysets(HydroDataset):
 
         final_ds = final_ds.rename(rename_map)
         existing_basins = [b for b in gage_id_lst if b in final_ds.basin.values]
+        missing_basins = [b for b in gage_id_lst if b not in existing_basins]
+        if missing_basins:
+            raise StationNotFoundError(
+                "Requested station(s) not found in timeseries data: "
+                f"{missing_basins}",
+                missing=missing_basins,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
+            )
         if existing_basins:
             final_ds = final_ds.sel(basin=existing_basins)
         return final_ds

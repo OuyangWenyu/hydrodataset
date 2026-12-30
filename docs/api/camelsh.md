@@ -38,6 +38,10 @@ Hourly timeseries variables available:
 - Solar radiation
 - And more...
 
+**Unit note:** hourly NLDAS `PotEvap` is served as `pet_mm` in `mm/h`
+(`kg/m^2` per hourly step is numerically equivalent to mm water depth per
+hour).
+
 ## Usage
 
 ### Basic Usage

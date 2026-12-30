@@ -6,125 +6,14 @@ import pandas as pd
 import xarray as xr
 from tqdm import tqdm
 
-from aqua_fetch import GRDCCaravan as _AquaFetchGRDCCaravan
+from aqua_fetch import GRDCCaravan
 from hydrodataset import HydroDataset, StandardVariable
-
-
-# Define the custom GRDCCaravan class at module level to avoid pickle errors
-# Named GRDCCaravan to maintain compatibility with file naming conventions
-class GRDCCaravan(_AquaFetchGRDCCaravan):
-    """Custom GRDCCaravan class with updated URLs and paths for the new dataset version."""
-
-    # Updated URLs for the new dataset version
-    url = {
-        "GRDC_Caravan_extension_csv.zip": "https://zenodo.org/records/15349031/files/GRDC_Caravan_extension_csv.zip?download=1",
-        "GRDC_Caravan_extension_nc.zip": "https://zenodo.org/records/15349031/files/GRDC_Caravan_extension_nc.zip?download=1",
-        "grdc-caravan_data_description.pdf": "https://zenodo.org/records/15349031/files/grdc-caravan_data_description.pdf?download=1",
-    }
-
-    def __init__(
-        self, path=None, overwrite: bool = False, verbosity: int = 1, **kwargs
-    ):
-        """Custom initialization that uses new URLs and file names."""
-        # Import necessary modules
-        from aqua_fetch._backend import xarray as xr_backend
-
-        if xr_backend is None:
-            self.ftype = "csv"
-            if "GRDC_Caravan_extension_nc.zip" in self.url:
-                self.url.pop("GRDC_Caravan_extension_nc.zip")
-        else:
-            self.ftype = "netcdf"
-            if "GRDC_Caravan_extension_csv.zip" in self.url:
-                self.url.pop("GRDC_Caravan_extension_csv.zip")
-
-        # Call the grandparent class init (from _RainfallRunoff) directly
-        from aqua_fetch.rr.utils import _RainfallRunoff
-
-        _RainfallRunoff.__init__(self, path=path, verbosity=verbosity, **kwargs)
-
-        if not os.path.exists(self.path):
-            if self.verbosity > 1:
-                print(f"Creating directory {self.path}")
-            os.makedirs(self.path)
-
-        from aqua_fetch.utils import download, unzip
-
-        for _file, url in self.url.items():
-            fpath = os.path.join(self.path, _file)
-            if not os.path.exists(fpath) and not overwrite:
-                if self.verbosity > 0:
-                    print(f"Downloading {_file} from {url}")
-                download(url, outdir=self.path, fname=_file)
-                unzip(self.path)
-            elif self.verbosity > 0:
-                print(f"{_file} at {self.path} already exists")
-
-        # Cache stations and attributes
-        self._stations = self.other_attributes().index.to_list()
-        self._static_attributes = self._static_data().columns.tolist()
-        self._dynamic_attributes = self._read_stn_dyn(
-            self.stations()[0]
-        ).columns.tolist()
-
-    @property
-    def shapefiles_path(self):
-        """Custom shapefiles_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "shapefiles",
-                "grdc",
-            )
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "shapefiles",
-            "grdc",
-        )
-
-    @property
-    def attrs_path(self):
-        """Custom attrs_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "attributes",
-                "grdc",
-            )
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "attributes",
-            "grdc",
-        )
-
-    @property
-    def ts_path(self):
-        """Custom ts_path with updated directory names."""
-        if self.ftype == "csv":
-            return os.path.join(
-                self.path,
-                "GRDC_Caravan_extension_csv",
-                "GRDC_Caravan_extension_csv",
-                "timeseries",
-                "grdc",
-            )
-
-        return os.path.join(
-            self.path,
-            "GRDC_Caravan_extension_nc",
-            "GRDC_Caravan_extension_nc",
-            "timeseries",
-            self.ftype,
-            "grdc",
-        )
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
 
 
 class GrdcCaravan(HydroDataset):
@@ -164,8 +53,7 @@ class GrdcCaravan(HydroDataset):
         # cloud path: aqua_fetch cannot read S3, use cache_*_to_zarr instead
         if str(uri).startswith("s3://"):
             return
-        # Instantiate the custom class defined at module level
-        self.aqua_fetch = GRDCCaravan(uri)
+        self.aqua_fetch = GRDCCaravan(uri, to_netcdf=False)
 
     # OSS relative paths (uploaded folder GRDCCaravan; nc extension is populated)
     _EXT = "GRDCCaravan/GRDC_Caravan_extension_nc/GRDC_Caravan_extension_nc"
@@ -180,6 +68,12 @@ class GrdcCaravan(HydroDataset):
         "temperature_2m_min": "airtemp_c_2m_min",
         "temperature_2m_max": "airtemp_c_2m_max",
         "total_precipitation_sum": "pcp_mm",
+        "surface_net_solar_radiation_mean": "swnetrad_wm2",
+        "surface_net_solar_radiation_max": "swnetrad_wm2_max",
+        "surface_net_solar_radiation_min": "swnetrad_wm2_min",
+        "surface_net_thermal_radiation_mean": "lwnetrad_wm2",
+        "surface_net_thermal_radiation_max": "lwnetrad_wm2_max",
+        "surface_net_thermal_radiation_min": "lwnetrad_wm2_min",
     }
 
     def read_object_ids(self) -> np.ndarray:
@@ -214,7 +108,7 @@ class GrdcCaravan(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -250,8 +144,19 @@ class GrdcCaravan(HydroDataset):
                 if s["specific_name"] not in cleaned_var_lst:
                     cleaned_var_lst.append(s["specific_name"])
 
+        # aqua-fetch derives q_cms_obs from q_mm_obs and the catchment area
+        # (1 mm/day over 1 km^2 = 1000 m^3/day).  The raw GRDC files only carry
+        # streamflow in mm/day, so the cloud cache must derive the CMS copy.
+        area_ds = self.read_attr_xrdataset(
+            gage_id_lst=stations, var_lst=["area"]
+        )
+        area_by_id = {
+            str(basin): float(area)
+            for basin, area in zip(area_ds["basin"].values, area_ds["area"].values)
+        }
+
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         chunk_b = min(batch_size, n)
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -272,6 +177,10 @@ class GrdcCaravan(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -302,6 +211,17 @@ class GrdcCaravan(HydroDataset):
                             buffers[vn][j] = pd.to_numeric(df[vn], errors="coerce").values
                 except Exception as e:
                     print(f"  WARN {stn}: {e}")
+            if "q_cms_obs" in buffers and "q_mm_obs" in buffers:
+                area_km2 = np.array(
+                    [
+                        area_by_id.get(str(stn), np.nan)
+                        for stn in stations[start:end]
+                    ],
+                    dtype="float64",
+                )
+                buffers["q_cms_obs"] = (
+                    buffers["q_mm_obs"] * area_km2[:, None] / 86.4
+                )
             for vn in cleaned_var_lst:
                 root[vn][start:end, :] = buffers[vn]
             progress[start:end] = 1
@@ -391,7 +311,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_max",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -400,7 +320,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_min",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -409,7 +329,7 @@ class GrdcCaravan(HydroDataset):
             "sources": {
                 "era5": {
                     "specific_name": "snow_depth_water_equivalent_mean",
-                    "unit": "m",
+                    "unit": "mm",
                 },
             },
         },
@@ -417,7 +337,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_max",
+                    "specific_name": "swnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -426,7 +346,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_min",
+                    "specific_name": "swnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -435,7 +355,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_solar_radiation_mean",
+                    "specific_name": "swnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -444,7 +364,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_max",
+                    "specific_name": "lwnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -453,7 +373,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_min",
+                    "specific_name": "lwnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -462,7 +382,7 @@ class GrdcCaravan(HydroDataset):
             "default_source": "era5",
             "sources": {
                 "era5": {
-                    "specific_name": "surface_net_thermal_radiation_mean",
+                    "specific_name": "lwnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -470,19 +390,20 @@ class GrdcCaravan(HydroDataset):
         StandardVariable.SURFACE_PRESSURE_MAX: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_max", "unit": "Pa"},
+                # ERA5 surface_pressure is published in kPa here.
+                "era5": {"specific_name": "surface_pressure_max", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE_MIN: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_min", "unit": "Pa"},
+                "era5": {"specific_name": "surface_pressure_min", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "surface_pressure_mean", "unit": "Pa"},
+                "era5": {"specific_name": "surface_pressure_mean", "unit": "kPa"},
             },
         },
         StandardVariable.U_WIND_SPEED_MAX: {
@@ -771,8 +692,11 @@ class GrdcCaravan(HydroDataset):
         rename_map = {}
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
             mapping_info = self._dynamic_variable_mapping[std_name]
             is_explicit_source = sources and std_name in sources
@@ -789,8 +713,11 @@ class GrdcCaravan(HydroDataset):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
                 target_vars_to_fetch.append(actual_var_name)
@@ -800,22 +727,21 @@ class GrdcCaravan(HydroDataset):
         import glob
 
         batch_pattern = str(self.cache_dir / "batch*_grdc_caravan_timeseries.nc")
-        batch_files = sorted(glob.glob(batch_pattern))
-        if not batch_files:
-            print("No batch cache files found, starting cache creation...")
-            self.cache_timeseries_xrdataset()
-            batch_files = sorted(glob.glob(batch_pattern))
-            if not batch_files:
-                raise FileNotFoundError("Cache creation failed, no batch files found")
+        batch_files = self._ensure_local_batch_files(
+            batch_pattern, generator=self.cache_timeseries_xrdataset
+        )
 
         if gage_id_lst is None:
             gage_id_lst = self.read_object_ids().tolist()
         gage_id_lst = [str(gid) for gid in gage_id_lst]
 
         relevant_datasets = []
+        opened_any = False
+        batch_errors = []
         for batch_file in batch_files:
             try:
                 ds_batch = xr.open_dataset(batch_file)
+                opened_any = True
                 batch_basins = [str(b) for b in ds_batch.basin.values]
                 common_basins = list(set(gage_id_lst) & set(batch_basins))
                 if common_basins:
@@ -824,9 +750,20 @@ class GrdcCaravan(HydroDataset):
                     ]
                     if missing_vars:
                         ds_batch.close()
-                        raise ValueError(
+                        reverse_rename_map = {
+                            actual: standard
+                            for actual, standard in rename_map.items()
+                        }
+                        missing_std = [
+                            reverse_rename_map.get(var, var)
+                            for var in missing_vars
+                        ]
+                        raise VariableNotFoundError(
                             f"Batch {os.path.basename(batch_file)} missing variables: "
-                            f"{missing_vars}"
+                            f"{missing_std}",
+                            missing=missing_std,
+                            dataset=self._release_dataset_id(),
+                            kind="timeseries",
                         )
                     ds_subset = ds_batch[target_vars_to_fetch]
                     ds_selected = ds_subset.sel(
@@ -834,13 +771,32 @@ class GrdcCaravan(HydroDataset):
                     )
                     relevant_datasets.append(ds_selected)
                 ds_batch.close()
+            except VariableNotFoundError:
+                raise
+            except PermissionError as e:
+                raise DatasetPermissionError(
+                    f"Permission denied while reading batch file "
+                    f"{os.path.basename(batch_file)}.",
+                    dataset=self._release_dataset_id(),
+                    operation="reading timeseries batch cache",
+                ) from e
             except Exception as e:
+                batch_errors.append(e)
                 print(f"Failed to read batch file {batch_file}: {e}")
                 continue
 
         if not relevant_datasets:
-            raise ValueError(
-                f"Specified stations not found in any batch files: {gage_id_lst}"
+            if batch_errors and not opened_any:
+                raise DatasetNotReadyError(
+                    "No timeseries batch cache could be opened: "
+                    f"{[os.path.basename(f) for f in batch_files]}.",
+                    dataset=self._release_dataset_id(),
+                ) from batch_errors[0]
+            raise StationNotFoundError(
+                f"Specified stations not found in any batch files: {gage_id_lst}",
+                missing=gage_id_lst,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         if len(relevant_datasets) == 1:
@@ -850,6 +806,15 @@ class GrdcCaravan(HydroDataset):
 
         final_ds = final_ds.rename(rename_map)
         existing_basins = [b for b in gage_id_lst if b in final_ds.basin.values]
+        missing_basins = [b for b in gage_id_lst if b not in existing_basins]
+        if missing_basins:
+            raise StationNotFoundError(
+                "Requested station(s) not found in timeseries data: "
+                f"{missing_basins}",
+                missing=missing_basins,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
+            )
         if existing_basins:
             final_ds = final_ds.sel(basin=existing_basins)
         return final_ds

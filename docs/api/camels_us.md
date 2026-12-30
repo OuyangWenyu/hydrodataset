@@ -30,7 +30,90 @@ Timeseries variables available (varies by dataset):
 - Solar radiation
 - And more...
 
+### Daymet vapor pressure
+
+Daymet reports vapor pressure as `vp(Pa)`. The local reader, legacy
+`Camels.read_forcing_gage` path and `cache_timeseries_to_zarr()` all convert
+it to hPa before exposing it as `vapor_pressure` / `vp_hpa` (for example
+`800 Pa -> 8 hPa`). If an older local or Zarr cache still contains Pa numbers
+under `vp_hpa`, rebuild the cache from the original text files.
+
 ## Usage
+
+### Versioned cloud reads
+
+```python
+from hydrodataset import open_dataset
+
+ds = open_dataset(
+    "camels_us",
+    source="cloud",
+    release="2026.12.3",
+    read_only=True,
+)
+print(ds.release_id, ds.manifest)
+basin_ids = ds.read_object_ids()
+```
+
+To bind an isolated bucket/prefix (or caller-managed attributes/timeseries
+stores), pass `uri` and/or both `attributes_uri` / `timeseries_uri` to
+`open_dataset`:
+
+```python
+ds = open_dataset(
+    "camels_us",
+    source="cloud",
+    uri="s3://my-bucket/team-a/exp-1",
+    release="2026.12.3",
+    read_only=True,
+)
+
+# Exact, read-only component locations (release must be omitted):
+ds = open_dataset(
+    "camels_us",
+    source="cloud",
+    attributes_uri="s3://my-bucket/releases/2026.12.3/attributes.zarr",
+    timeseries_uri="s3://my-bucket/releases/2026.12.3/timeseries.zarr",
+)
+```
+
+Missing stations/variables and permission/readiness failures are reported as
+`StationNotFoundError`, `VariableNotFoundError`, `DatasetPermissionError` and
+`DatasetNotReadyError` (`ReleaseNotReadyError` for release stores). Explicit
+`release` reads are strict and never auto-generate or fall back to another
+version.
+
+### Integrity verification and publish lock
+
+```python
+ds = open_dataset(
+    "camels_us", source="cloud", release="2026.12.3", read_only=True
+)
+report = ds.verify_release()
+assert report["verified"]
+```
+
+`verify_release()` recomputes the full Zarr object-tree checksum for both
+components and checks their sidecars, `basins.json`, and the manifest; a
+mismatch raises `ReleaseIntegrityError`.
+
+Publishers can hold one lock across both cache writers:
+
+```python
+publisher = open_dataset(
+    "camels_us", source="cloud", release="2026.12.4"
+)
+with publisher.publish_lock(ttl_seconds=3600, timeout=0):
+    publisher.cache_attributes_to_zarr()
+    publisher.cache_timeseries_to_zarr()
+```
+
+The lock is stored at `releases/<release_id>/publish.lock.json` and uses an
+atomic conditional object creation. `force_unlock_release()` is available for
+manual stale-lock recovery.
+
+The release layout and manifest/current-pointer scheme are described in
+[Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-camels-us-cloud-reads).
 
 ### Basic Usage
 

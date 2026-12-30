@@ -3,6 +3,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from aqua_fetch import Caravan_DK
 from hydrodataset import HydroDataset, StandardVariable
@@ -87,7 +88,7 @@ class CaravanDK(HydroDataset):
         CustomCaravanDK = type("Caravan_DK", (Caravan_DK,), class_attrs)
 
         # Instantiate our custom class
-        self.aqua_fetch = CustomCaravanDK(uri)
+        self.aqua_fetch = CustomCaravanDK(uri, to_netcdf=False)
 
     # OSS relative paths (uploaded raw data folder: Caravan_DK)
     _ATTR_REL = "Caravan_DK/attributes/camelsdk"
@@ -98,6 +99,15 @@ class CaravanDK(HydroDataset):
         "gauge_lat": "lat",
         "slope_mean": "slope_mkm-1",
         "gauge_lon": "long",
+    }
+    # AquaFetch Caravan_DK dynamic names resolved to cleaned names
+    _DYN_RENAME = {
+        "surface_net_solar_radiation_mean": "swnetrad_wm2",
+        "surface_net_solar_radiation_max": "swnetrad_wm2_max",
+        "surface_net_solar_radiation_min": "swnetrad_wm2_min",
+        "surface_net_thermal_radiation_mean": "lwnetrad_wm2",
+        "surface_net_thermal_radiation_max": "lwnetrad_wm2_max",
+        "surface_net_thermal_radiation_min": "lwnetrad_wm2_min",
     }
 
     def read_object_ids(self) -> np.ndarray:
@@ -136,7 +146,7 @@ class CaravanDK(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -173,7 +183,7 @@ class CaravanDK(HydroDataset):
                     cleaned_var_lst.append(s["specific_name"])
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         chunk_b = min(batch_size, n)
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -194,6 +204,10 @@ class CaravanDK(HydroDataset):
             prog[:] = 0
             prog.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
             root.attrs["coordinates"] = "basin time"
+        else:
+            self._zarr_ensure_dynamic_vars(
+                root, cleaned_var_lst, n, nt, chunk_b, chunk_t
+            )
         progress = root["_progress"]
 
         n_batches = (n + batch_size - 1) // batch_size
@@ -211,7 +225,7 @@ class CaravanDK(HydroDataset):
                     with fs.open(path) as fh:
                         df = pd.read_csv(fh)
                     df.index = pd.to_datetime(df.pop("date"))
-                    df = df.rename(columns={"streamflow": "q_cms_obs"})
+                    df = df.rename(columns=self._DYN_RENAME)
                     df = df[~df.index.duplicated(keep="first")]
                     df.columns = self._clean_feature_names(list(df.columns))
                     df = df.reindex(all_times)
@@ -226,6 +240,26 @@ class CaravanDK(HydroDataset):
             print(f"Batch {bnum}/{n_batches}: done")
         self._write_zarr_units(root, "dynamic")
         print(f"Timeseries zarr written to: {out}")
+
+    def cache_timeseries_xrdataset(self):
+        """Build the local NC cache with the raw ``streamflow`` name.
+
+        aqua-fetch's Caravan_DK reader renames the published ``streamflow``
+        column to ``q_cms_obs`` even though the values are mm/day.  Keep the
+        local cache schema aligned with the cloud Zarr and the standard
+        mapping (``streamflow`` in mm/day).
+        """
+        super().cache_timeseries_xrdataset()
+        cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
+        if not cache_file.exists():
+            return
+        ds = xr.open_dataset(cache_file).load()
+        ds.close()
+        if "q_cms_obs" in ds:
+            ds = ds.rename({"q_cms_obs": "streamflow"})
+        if "streamflow" in ds:
+            ds["streamflow"].attrs["units"] = "mm/day"
+        ds.to_netcdf(cache_file)
 
     @property
     def _attributes_cache_filename(self):
@@ -252,7 +286,8 @@ class CaravanDK(HydroDataset):
         StandardVariable.STREAMFLOW: {
             "default_source": "observations",
             "sources": {
-                "observations": {"specific_name": "q_cms_obs", "unit": "m^3/s"}
+                # The Danish Caravan streamflow column is mm/day.
+                "observations": {"specific_name": "streamflow", "unit": "mm/day"}
             },
         },
         StandardVariable.PRECIPITATION: {
@@ -338,7 +373,7 @@ class CaravanDK(HydroDataset):
             "default_source": "mean",
             "sources": {
                 "mean": {
-                    "specific_name": "surface_net_solar_radiation_mean",
+                    "specific_name": "swnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -347,7 +382,7 @@ class CaravanDK(HydroDataset):
             "default_source": "min",
             "sources": {
                 "min": {
-                    "specific_name": "surface_net_solar_radiation_min",
+                    "specific_name": "swnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -356,7 +391,7 @@ class CaravanDK(HydroDataset):
             "default_source": "max",
             "sources": {
                 "max": {
-                    "specific_name": "surface_net_solar_radiation_max",
+                    "specific_name": "swnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -365,7 +400,7 @@ class CaravanDK(HydroDataset):
             "default_source": "min",
             "sources": {
                 "min": {
-                    "specific_name": "surface_net_thermal_radiation_min",
+                    "specific_name": "lwnetrad_wm2_min",
                     "unit": "W/m^2",
                 },
             },
@@ -374,7 +409,7 @@ class CaravanDK(HydroDataset):
             "default_source": "max",
             "sources": {
                 "max": {
-                    "specific_name": "surface_net_thermal_radiation_max",
+                    "specific_name": "lwnetrad_wm2_max",
                     "unit": "W/m^2",
                 },
             },
@@ -383,7 +418,7 @@ class CaravanDK(HydroDataset):
             "default_source": "mean",
             "sources": {
                 "mean": {
-                    "specific_name": "surface_net_thermal_radiation_mean",
+                    "specific_name": "lwnetrad_wm2",
                     "unit": "W/m^2",
                 },
             },
@@ -391,19 +426,20 @@ class CaravanDK(HydroDataset):
         StandardVariable.SURFACE_PRESSURE_MIN: {
             "default_source": "min",
             "sources": {
-                "min": {"specific_name": "surface_pressure_min", "unit": "Pa"},
+                # ERA5 surface_pressure is published in kPa here.
+                "min": {"specific_name": "surface_pressure_min", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE_MAX: {
             "default_source": "max",
             "sources": {
-                "max": {"specific_name": "surface_pressure_max", "unit": "Pa"},
+                "max": {"specific_name": "surface_pressure_max", "unit": "kPa"},
             },
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "mean",
             "sources": {
-                "mean": {"specific_name": "surface_pressure_mean", "unit": "Pa"},
+                "mean": {"specific_name": "surface_pressure_mean", "unit": "kPa"},
             },
         },
         StandardVariable.U_WIND_SPEED_MIN: {

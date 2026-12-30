@@ -196,7 +196,7 @@ class LamahCe(HydroDataset):
         if str(uri).startswith("s3://"):
             return
         # Use the custom LamaHCE class defined at module level
-        self.aqua_fetch = LamaHCE(uri)
+        self.aqua_fetch = LamaHCE(uri, to_netcdf=False)
 
     # OSS relative paths (timestep=D, data_type=total_upstrm)
     _CATCH_ATTR_REL = "LamaHCE/A_basins_total_upstrm/1_attributes"
@@ -218,10 +218,10 @@ class LamahCe(HydroDataset):
         "2m_temp_mean": "airtemp_c_mean",
         "prec": "pcp_mm",
         "swe": "swe_mm",
-        "surf_net_solar_rad_max": "solrad_wm2_max",
-        "surf_net_solar_rad_mean": "solrad_wm2",
-        "surf_net_therm_rad_max": "thermrad_wm2_max",
-        "surf_net_therm_rad_mean": "thermrad_wm2",
+        "surf_net_solar_rad_max": "swnetrad_wm2_max",
+        "surf_net_solar_rad_mean": "swnetrad_wm2",
+        # surf_net_therm_rad_* is not mapped by aqua-fetch (positive-upward);
+        # leave it under its cleaned source name.
         "10m_wind_u": "windspeedu_mps",
         "10m_wind_v": "windspeedv_mps",
         "2m_dp_temp_max": "dptemp_c_max_2m",
@@ -263,7 +263,7 @@ class LamahCe(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -306,6 +306,11 @@ class LamahCe(HydroDataset):
             df.index = idx
             if q:
                 df = df.rename(columns={"qobs": "q_cms"})
+                # aqua-fetch converts the published -999 no-data marker to
+                # NaN; do the same for the cloud cache.
+                df["q_cms"] = pd.to_numeric(
+                    df["q_cms"], errors="coerce"
+                ).replace(-999.0, np.nan)
             return df
 
         data = {vn: np.full((n, nt), np.nan) for vn in cleaned_var_lst}
@@ -334,7 +339,7 @@ class LamahCe(HydroDataset):
                     data[vn][i] = pd.to_numeric(df[vn], errors="coerce").values
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         chunk_t = min(nt, 365)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in cleaned_var_lst:
@@ -423,31 +428,42 @@ class LamahCe(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "solrad_wm2", "unit": "W/m^2"},
+                "era5": {"specific_name": "swnetrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.SOLAR_RADIATION_MAX: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "solrad_wm2_max", "unit": "W/m^2"},
+                "era5": {"specific_name": "swnetrad_wm2_max", "unit": "W/m^2"},
             },
         },
         StandardVariable.THERMAL_RADIATION: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "thermrad_wm2", "unit": "W/m^2"},
+                # Source convention is net thermal POSITIVE-UPWARD; leave as
+                # published under its source name rather than normalising it.
+                "era5": {
+                    "specific_name": "surf_net_therm_rad_mean",
+                    "unit": "W/m^2",
+                },
             },
         },
         StandardVariable.THERMAL_RADIATION_MAX: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "thermrad_wm2_max", "unit": "W/m^2"},
+                # Source convention is net thermal POSITIVE-UPWARD; leave as
+                # published under its source name rather than normalising it.
+                "era5": {
+                    "specific_name": "surf_net_therm_rad_max",
+                    "unit": "W/m^2",
+                },
             },
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "era5",
             "sources": {
-                "era5": {"specific_name": "airpres_hpa", "unit": "Pa"},
+                # Values are converted from Pa to hPa above / by aqua-fetch.
+                "era5": {"specific_name": "airpres_hpa", "unit": "hPa"},
             },
         },
         StandardVariable.U_WIND_SPEED: {
@@ -530,7 +546,7 @@ class LamahCe(HydroDataset):
         df = self._prep_stream_df(df)
 
         zarr_name = self._stations_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = df.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)

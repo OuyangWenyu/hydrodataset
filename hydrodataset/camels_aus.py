@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -30,7 +30,7 @@ class CamelsAus(HydroDataset):
         ("precipitation_SILO",        "05_hydrometeorology/05_hydrometeorology/01_precipitation_timeseries",        "pcp_mm_silo",                  1.0),
         ("precipitation_var_AGCD",    "05_hydrometeorology/05_hydrometeorology/01_precipitation_timeseries",        "precipitation_var_agcd",       1.0),
         ("mslp_SILO",                 "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "mslp_silo",                    1.0),
-        ("radiation_SILO",            "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "solrad_wm2_silo",              1.0),
+        ("radiation_SILO",            "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "swdownrad_wm2_silo",           11.574074),
         ("rh_tmax_SILO",              "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "rh__silo_tmax",                1.0),
         ("rh_tmin_SILO",              "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "rh__silo_tmin",                1.0),
         ("tmax_SILO",                 "05_hydrometeorology/05_hydrometeorology/03_Other/SILO",                      "airtemp_c_silo_max",           1.0),
@@ -50,7 +50,7 @@ class CamelsAus(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_AUS(uri)
+            self.aqua_fetch = CAMELS_AUS(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -72,10 +72,16 @@ class CamelsAus(HydroDataset):
             static = pd.read_csv(fh, index_col="station_id", dtype={"station_id": str})
         static.index = static.index.astype(str)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"catchment_area": "area_km2", "lat_outlet": "lat"})
+        static = static.rename(
+            columns={
+                "catchment_area": "area_km2",
+                "lat_outlet": "lat",
+                "long_outlet": "long",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -130,7 +136,7 @@ class CamelsAus(HydroDataset):
 
         print(f"Writing zarr: {nb} stations x {nt} timesteps x {len(var_dfs)} vars")
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
 
         for vn, df in var_dfs.items():
@@ -172,8 +178,10 @@ class CamelsAus(HydroDataset):
         "area": {"specific_name": "area_km2", "unit": "km^2"},
         "gauge_lat": {"specific_name": "lat", "unit": "degree"},
         "gauge_lon": {"specific_name": "long", "unit": "degree"},
+        "lat_centroid": {"specific_name": "lat_centroid", "unit": "degree"},
+        "long_centroid": {"specific_name": "long_centroid", "unit": "degree"},
         "elev_mean": {"specific_name": "elev_mean", "unit": "m"},
-        "slope_mean": {"specific_name": "slope_mean", "unit": "m/km"},
+        "slope_mean": {"specific_name": "mean_slope_pct", "unit": "%"},
         "anngro_mega": {"specific_name": "anngro_mega", "unit": "ML/year"},
     }
     _dynamic_variable_mapping = {
@@ -287,6 +295,6 @@ class CamelsAus(HydroDataset):
         },
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "silo",
-            "sources": {"silo": {"specific_name": "solrad_wm2_silo", "unit": "MJ/m^2"}},
+            "sources": {"silo": {"specific_name": "swdownrad_wm2_silo", "unit": "W/m^2"}},
         },
     }

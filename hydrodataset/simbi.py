@@ -93,7 +93,7 @@ class simbi(HydroDataset):
         self.download = download
         # aqua_fetch only supports local paths
         if not self._is_cloud() and (download or self.is_data_ready()):
-            self.aqua_fetch = Simbi(uri, download=download)
+            self.aqua_fetch = Simbi(uri, download=download, to_netcdf=False)
 
     def is_data_ready(self):
         """Check for extracted local files without calling AquaFetch."""
@@ -105,7 +105,9 @@ class simbi(HydroDataset):
     def download_data_source(self):
         if self._is_cloud():
             raise NotImplementedError("Download requires local storage")
-        self.aqua_fetch = Simbi(str(self.data_source_dir), download=True)
+        self.aqua_fetch = Simbi(
+            str(self.data_source_dir), download=True, to_netcdf=False
+        )
 
     def read_object_ids(self) -> np.ndarray:
         """Station IDs: the 24 catchments with boundary + static data.
@@ -152,7 +154,7 @@ class simbi(HydroDataset):
         static = static.loc[:, ~static.columns.duplicated(keep="first")]
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -214,7 +216,7 @@ class simbi(HydroDataset):
                 data[temp_vn][i] = pd.to_numeric(t.reindex(all_times), errors="coerce").values
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in (q_vn, pcp_vn, temp_vn):
             arr = root.create_array(vn, shape=(n, nt), chunks=(n, min(nt, 365)),

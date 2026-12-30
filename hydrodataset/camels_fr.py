@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -29,12 +29,18 @@ class CamelsFr(HydroDataset):
         "tsd_wind":          "windspeed_mps",
         "tsd_humid":         "spechum_gkg",
         "tsd_rad_dli":       "lwdownrad_wm2",
-        "tsd_rad_ssi":       "solrad_wm2",
+        "tsd_rad_ssi":       "swdownrad_wm2",
         "tsd_swi_gr":        "tsd_swi_gr",
         "tsd_swi_isba":      "tsd_swi_isba",
         "tsd_swe_isba":      "tsd_swe_isba",
         "tsd_temp_min":      "airtemp_c_min",
         "tsd_temp_max":      "airtemp_c_max",
+    }
+    # Raw-column conversions applied by both the local cache and Zarr writer.
+    _RAW_FACTORS = {
+        "tsd_q_l": 0.001,          # L/s -> m3/s
+        "tsd_rad_ssi": 1e4 / 86400.0,  # J/cm2/day -> W/m2
+        "tsd_rad_dli": 1e4 / 86400.0,  # J/cm2/day -> W/m2
     }
     # Only one-row-per-station files (654 rows, sta_code_h3 index). AquaFetch
     # skips the long-format soil/topography quantile files (thousands of rows).
@@ -43,6 +49,7 @@ class CamelsFr(HydroDataset):
         "CAMELS_FR_human_influences_dams.csv",
         "CAMELS_FR_hydrogeology_attributes.csv",
         "CAMELS_FR_land_cover_attributes.csv",
+        "CAMELS_FR_soil_general_attributes.csv",
         "CAMELS_FR_station_general_attributes.csv",
         "CAMELS_FR_topography_general_attributes.csv",
     ]
@@ -51,6 +58,7 @@ class CamelsFr(HydroDataset):
         "sta_y_w84": "lat",
         "sta_x_w84": "long",
         "sit_area_topo": "area_km2",
+        "hyd_slope_fdc": "slope_",
     }
     _ATTR_REL = "CAMELS_FR/CAMELS_FR_attributes/CAMELS_FR_attributes/static_attributes"
     _TS_REL = "CAMELS_FR/CAMELS_FR_time_series/CAMELS_FR_time_series/daily"
@@ -72,42 +80,11 @@ class CamelsFr(HydroDataset):
         download: bool = False,
         cache_path: Optional[str] = None,
     ) -> None:
-        """Initialize CAMELS_FR dataset.
-
-        Args:
-            uri: Path to the data directory
-            region: Geographic region identifier (optional)
-            download: Whether to download data automatically (default: False)
-            cache_path: Path to the cache directory
-        """
         super().__init__(uri, cache_path=cache_path)
         self.region = region
         self.download = download
-        if str(uri).startswith("s3://"):
-            return
-        try:
-            self.aqua_fetch = CAMELS_FR(uri)
-        except Exception as e:
-            print(e)
-            check_zip_extract = False
-            # The zip files that should be downloaded for CAMELS-CH
-            zip_files = [
-                "ADDITIONAL_LICENSES.zip",
-                "CAMELS_FR_attributes.zip",
-                "CAMELS_FR_geography.zip",
-                "CAMELS_FR_time_series.zip",
-            ]
-            for filename in tqdm(zip_files, desc="Checking zip files"):
-                # The extracted directory name (without .zip extension)
-                extracted_dir = self.data_source_dir.joinpath(
-                    "CAMELS_FR", filename[:-4]
-                )
-                if not extracted_dir.exists():
-                    check_zip_extract = True
-                    break
-            if check_zip_extract:
-                hydro_file.zip_extract(self.data_source_dir.joinpath("CAMELS_FR"))
-            self.aqua_fetch = CAMELS_FR(uri)
+        if not str(uri).startswith("s3://"):
+            self.aqua_fetch = CAMELS_FR(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -121,6 +98,24 @@ class CamelsFr(HydroDataset):
             for n in names if n.startswith("CAMELS_FR_tsd_")
         )
         return np.array(ids)
+
+    def cache_timeseries_xrdataset(self):
+        """Build the local cache and convert CAMELS-FR L/s streamflow to m3/s.
+
+        aqua-fetch maps the raw ``tsd_q_l`` column to ``q_cms_obs`` but does
+        not convert it.  Keep the cache value/unit consistent with the
+        variable name and the Zarr writer.
+        """
+        super().cache_timeseries_xrdataset()
+        cache_file = self.cache_dir.joinpath(self._timeseries_cache_filename)
+        if not cache_file.exists():
+            return
+        ds = xr.open_dataset(cache_file).load()
+        ds.close()
+        if "q_cms_obs" in ds:
+            ds["q_cms_obs"] = ds["q_cms_obs"] * self._RAW_FACTORS["tsd_q_l"]
+            ds["q_cms_obs"].attrs["units"] = "m^3/s"
+        ds.to_netcdf(cache_file)
 
     def cache_attributes_to_zarr(self) -> None:
         import zarr
@@ -164,7 +159,7 @@ class CamelsFr(HydroDataset):
             static["p_mean"] = self._p_mean_from_precip(static.index)
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         n = len(stations)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
@@ -202,12 +197,16 @@ class CamelsFr(HydroDataset):
                 df = df.reindex(all_times)
                 for raw_col, zarr_vn in self._COL_MAP.items():
                     if raw_col in df.columns:
-                        data[zarr_vn][i] = pd.to_numeric(df[raw_col], errors="coerce").values
+                        vals = pd.to_numeric(df[raw_col], errors="coerce").values
+                        factor = self._RAW_FACTORS.get(raw_col)
+                        if factor is not None:
+                            vals = vals * factor
+                        data[zarr_vn][i] = vals
             except Exception as e:
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(min(n, 100), min(nt, 365)), dtype="float64")
@@ -230,11 +229,11 @@ class CamelsFr(HydroDataset):
 
     @property
     def _attributes_cache_filename(self):
-        return "camels_fr_attributes.nc"
+        return "camels_fr_v3.2_attributes.nc"
 
     @property
     def _timeseries_cache_filename(self):
-        return "camels_fr_timeseries.nc"
+        return "camels_fr_v3.2_timeseries.nc"
 
     @property
     def default_t_range(self):
@@ -321,7 +320,7 @@ class CamelsFr(HydroDataset):
         StandardVariable.STREAMFLOW: {
             "default_source": "hydroportail",
             "sources": {
-                "hydroportail": {"specific_name": "q_cms_obs", "unit": "L/s"},
+                "hydroportail": {"specific_name": "q_cms_obs", "unit": "m^3/s"},
                 "camelsfr": {"specific_name": "q_mm_obs", "unit": "mm/day"},
             },
         },
@@ -334,19 +333,19 @@ class CamelsFr(HydroDataset):
         StandardVariable.TEMPERATURE_MEAN: {
             "default_source": "SIM2-SAFRAN",
             "sources": {
-                "SIM2-SAFRAN": {"specific_name": "airtemp_C_mean", "unit": "°C"},
+                "SIM2-SAFRAN": {"specific_name": "airtemp_c_mean", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MIN: {
             "default_source": "SIM2-SAFRAN",
             "sources": {
-                "SIM2-SAFRAN": {"specific_name": "airtemp_C_min", "unit": "°C"},
+                "SIM2-SAFRAN": {"specific_name": "airtemp_c_min", "unit": "°C"},
             },
         },
         StandardVariable.TEMPERATURE_MAX: {
             "default_source": "SIM2-SAFRAN",
             "sources": {
-                "SIM2-SAFRAN": {"specific_name": "airtemp_C_max", "unit": "°C"},
+                "SIM2-SAFRAN": {"specific_name": "airtemp_c_max", "unit": "°C"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
@@ -366,13 +365,13 @@ class CamelsFr(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "SIM2-SAFRAN",
             "sources": {
-                "SIM2-SAFRAN": {"specific_name": "solrad_wm2", "unit": "J/cm^2"},
+                "SIM2-SAFRAN": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.LONGWAVE_SOLAR_RADIATION: {
             "default_source": "SIM2-SAFRAN",
             "sources": {
-                "SIM2-SAFRAN": {"specific_name": "lwdownrad_wm2", "unit": "J/cm^2"},
+                "SIM2-SAFRAN": {"specific_name": "lwdownrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.SNOW_WATER_EQUIVALENT: {
@@ -391,8 +390,7 @@ class CamelsFr(HydroDataset):
         StandardVariable.SPECIFIC_HUMIDITY: {
             "default_source": "isba_model",
             "sources": {
-                "isba_model": {"specific_name": "spechum_gkg", "unit": "mm/day"},
+                "isba_model": {"specific_name": "spechum_gkg", "unit": "g/kg"},
             },
         },
     }
-

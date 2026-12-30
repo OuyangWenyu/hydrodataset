@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -53,7 +53,7 @@ class CamelsSe(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_SE(uri)
+            self.aqua_fetch = CAMELS_SE(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -91,10 +91,15 @@ class CamelsSe(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"latitude_wgs84": "lat"})
+        static = static.rename(
+            columns={
+                "latitude_wgs84": "lat",
+                "longitude_wgs84": "long",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         n = len(stations)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
@@ -154,7 +159,7 @@ class CamelsSe(HydroDataset):
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(n, min(nt, 365)), dtype="float64")
@@ -211,7 +216,7 @@ class CamelsSe(HydroDataset):
         StandardVariable.TEMPERATURE_MEAN: {
             "default_source": "default",
             "sources": {
-                "default": {"specific_name": "airtemp_C_mean", "unit": "°C"},
+                "default": {"specific_name": "airtemp_c_mean", "unit": "°C"},
             },
         },
     }

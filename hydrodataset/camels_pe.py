@@ -32,7 +32,7 @@ class CamelsPe(HydroDataset):
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_PE(uri)
+            self.aqua_fetch = CAMELS_PE(uri, to_netcdf=False)
 
     def get_name(self):
         return "CAMELS_PE"
@@ -112,24 +112,33 @@ class CamelsPe(HydroDataset):
                 "gauge_lat": "lat",
                 "gauge_lon": "long",
                 "gauge_elev": "elev_gauge_m",
+                "perimeter": "perimeter_km",
+                "elev_min": "elev_catch_min_m",
+                "elev_max": "elev_catch_max_m",
+                "elev_median": "elev_catch_med_m",
+                "slope_mean": "slope_mkm1",
             }
         )
+        df.columns = self._clean_feature_names(list(df.columns))
         df.index = df.index.astype(str)
         df.index.name = "basin"
 
-        std_cols = ["area_km2", "lat", "long", "elev_gauge_m", "elev_catch_m", "p_mean", "pet_mean", "q_mean"]
-        df = df[[c for c in std_cols if c in df.columns]]
-        for col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         ids = df.index.tolist()
         n = len(ids)
         for col in df.columns:
-            arr = root.create_array(col, shape=(n,), chunks=(n,), dtype="float64")
-            arr[:] = df[col].values.astype(float)
+            if df[col].dtype == object:
+                # Match the local NetCDF cache: xarray stores pandas object
+                # NaN values as empty strings, not the literal "nan".
+                vals = np.asarray(
+                    df[col].where(df[col].notna(), "").astype(str), dtype=str
+                )
+            else:
+                vals = df[col].values
+            arr = root.create_array(col, shape=(n,), chunks=(n,), dtype=vals.dtype)
+            arr[:] = vals
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
         basin_arr = root.create_array("basin", shape=(n,), chunks=(n,), dtype=str)
         basin_arr[:] = ids
@@ -152,15 +161,16 @@ class CamelsPe(HydroDataset):
 
         rename = {
             "prec": "pcp_mm",
+            "prec_var": "prec_var",
             "flow_obs": "q_mm_obs",
             "pet": "pet_mm",
             "tmin": "airtemp_c_min",
             "tmean": "airtemp_c_mean",
             "tmax": "airtemp_c_max",
             "vprp": "vp_hpa",
-            "srad": "srad",
+            "srad": "swdownrad_wm2",
         }
-        std_vars = ["q_mm_obs", "pcp_mm", "pet_mm", "airtemp_c_min", "airtemp_c_mean", "airtemp_c_max", "srad", "vp_hpa"]
+        std_vars = ["q_mm_obs", "pcp_mm", "prec_var", "pet_mm", "airtemp_c_min", "airtemp_c_mean", "airtemp_c_max", "swdownrad_wm2", "vp_hpa"]
 
         stations = self.read_object_ids().tolist()
         all_times = pd.date_range(self.default_t_range[0], self.default_t_range[1], freq="D")
@@ -175,6 +185,9 @@ class CamelsPe(HydroDataset):
                     df = pd.read_csv(fh, index_col="date", parse_dates=True)
                 df = df[~df.index.duplicated(keep="first")]
                 df = df.rename(columns=rename)
+                # Raw srad is MJ/m^2/day; convert to W/m^2 for the cloud zarr.
+                if "swdownrad_wm2" in df.columns:
+                    df["swdownrad_wm2"] = df["swdownrad_wm2"] * (1e6 / 86400)
                 df = df.reindex(all_times)
                 for vn in std_vars:
                     if vn in df.columns:
@@ -183,7 +196,7 @@ class CamelsPe(HydroDataset):
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
 
         for vn in std_vars:
@@ -291,6 +304,9 @@ class CamelsPe(HydroDataset):
         "gauge_lon": {"specific_name": "long", "unit": "degree"},
         "gauge_elev": {"specific_name": "elev_gauge_m", "unit": "m"},
         "elev_mean": {"specific_name": "elev_catch_m", "unit": "m"},
+        "elev_min": {"specific_name": "elev_catch_min_m", "unit": "m"},
+        "elev_median": {"specific_name": "elev_catch_med_m", "unit": "m"},
+        "elev_max": {"specific_name": "elev_catch_max_m", "unit": "m"},
         "pet_mean": {"specific_name": "pet_mean", "unit": "mm/day"},
         "q_mean": {"specific_name": "q_mean", "unit": "mm/day"},
     }
@@ -337,7 +353,7 @@ class CamelsPe(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "era5_land",
             "sources": {
-                "era5_land": {"specific_name": "srad", "unit": "MJ/m^2/day"},
+                "era5_land": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.VAPOR_PRESSURE: {

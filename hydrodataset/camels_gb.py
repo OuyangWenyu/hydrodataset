@@ -1,4 +1,4 @@
-﻿import os
+import os
 from typing import Optional
 
 import numpy as np
@@ -7,30 +7,34 @@ from hydrodataset import HydroDataset, StandardVariable
 from aqua_fetch import CAMELS_GB
 
 
+
 class CamelsGb(HydroDataset):
 
     _COL_MAP = {
-        "precipitation":  "pcp_mm",
-        "pet":            "pet_mm",
-        "temperature":    "airtemp_c_mean",
-        "discharge_spec": "q_mm_obs",
-        "discharge_vol":  "q_cms_obs",
-        "peti":           "pet_mm_intercep",
-        "humidity":       "rh_",
-        "shortwave_rad":  "solrad_wm2",
-        "longwave_rad":   "lwdownrad_wm2",
-        "windspeed":      "windspeed_mps",
+        "precipitation_cehgear": "pcp_mm_cehgear",
+        "precipitation_haduk":   "pcp_mm_haduk",
+        "pet_chess":             "pet_mm_chess",
+        "peti_chess":            "pet_mm_intercep_chess",
+        "pet_hydrope":           "pet_mm_hydrope",
+        "peti_hydrope":          "pet_mm_intercep_hydrope",
+        "temperature_chess":     "airtemp_c_mean_chess",
+        "temperature_haduk":     "airtemp_c_mean_haduk",
+        "discharge_spec":        "q_mm_obs",
+        "discharge_vol":         "q_cms_obs",
     }
     _ATTR_FILES = [
-        "CAMELS_GB_topographic_attributes.csv",
-        "CAMELS_GB_climatic_attributes.csv",
-        "CAMELS_GB_humaninfluence_attributes.csv",
-        "CAMELS_GB_hydrologic_attributes.csv",
-        "CAMELS_GB_hydrometry_attributes.csv",
-        "CAMELS_GB_landcover_attributes.csv",
-        "CAMELS_GB_soil_attributes.csv",
+        "camels_gb_v2_climatic_attributes.csv",
+        "camels_gb_v2_humaninfluence_attributes.csv",
+        "camels_gb_v2_hydrogeology_attributes.csv",
+        "camels_gb_v2_hydrologic_attributes.csv",
+        "camels_gb_v2_hydrometry_attributes.csv",
+        "camels_gb_v2_landcover_attributes.csv",
+        "camels_gb_v2_soil_attributes.csv",
+        "camels_gb_v2_topographic_attributes.csv",
     ]
-    _DATA_REL = "CAMELS_GB/camels_gb/camels_gb/data"
+    _DATA_REL = "CAMELS_GB/camels_gb_v2"
+    _ATTR_REL = f"{_DATA_REL}/Catchment_Attributes"
+    _TS_REL = f"{_DATA_REL}/Catchment_Timeseries/hydro-meteorological/daily"
     """CAMELS_GB dataset class extending RainfallRunoff.
 
     This class provides access to the CAMELS_GB dataset, which contains hourly
@@ -45,44 +49,73 @@ class CamelsGb(HydroDataset):
     def __init__(
         self, uri: str, region: Optional[str] = None, download: bool = False
     ) -> None:
-        """Initialize CAMELS_GB dataset.
-
-        Args:
-            uri: Path to the data directory
-            region: Geographic region identifier (optional)
-            download: Whether to download data automatically (default: False)
-        """
+        """Initialize CAMELS_GB dataset using aqua-fetch's v2 release."""
         super().__init__(uri)
         self.region = region
         self.download = download
         if not str(uri).startswith("s3://"):
-            self.aqua_fetch = CAMELS_GB(uri)
+            self.aqua_fetch = CAMELS_GB(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
-        ts_rel = f"{self._DATA_REL}/timeseries"
+        ts_rel = self._TS_REL
         if self._is_cloud():
             fs = self._make_s3fs()
             names = [p.split("/")[-1] for p in fs.ls(f"{uri}/{ts_rel}".removeprefix("s3://"))]
         else:
             names = os.listdir(os.path.join(uri, *ts_rel.split("/")))
         ids = sorted(set(
-            n.replace("CAMELS_GB_hydromet_timeseries_", "").split("_")[0]
-            for n in names if n.startswith("CAMELS_GB_hydromet_timeseries_")
+            n.replace("camels_gb_v2_hydromet_daily_timeseries_", "").split("_")[0]
+            for n in names
+            if n.startswith("camels_gb_v2_hydromet_daily_timeseries_")
         ))
         return np.array(ids)
 
     def cache_attributes_to_zarr(self) -> None:
         import zarr
+        import csv
+        import io
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        base = f"{uri}/{self._DATA_REL}"
+        base = f"{uri}/{self._ATTR_REL}"
         dfs = []
         for fname in self._ATTR_FILES:
             path = f"{base}/{fname}".removeprefix("s3://")
             try:
                 with fs.open(path) as fh:
-                    df = pd.read_csv(fh, index_col="gauge_id", dtype={"gauge_id": str})
+                    if fname.endswith("hydrometry_attributes.csv"):
+                        data = fh.read()
+                        if isinstance(data, bytes):
+                            data = data.decode("utf-8")
+                        rows = list(csv.reader(io.StringIO(data)))
+                        header = rows[0]
+                        nfields = len(header)
+                        for i, row in enumerate(rows):
+                            if len(row) <= nfields:
+                                continue
+                            if (
+                                header[-1]
+                                == "station_quality_hourlyflow_comment"
+                                and len(row) == nfields + 1
+                            ):
+                                rows[i] = row[: nfields - 1] + [
+                                    ",".join(row[nfields - 1 :])
+                                ]
+                            else:
+                                raise ValueError(
+                                    f"line {i + 1} of {fname} has "
+                                    f"{len(row)} fields instead of {nfields}"
+                                )
+                        text = io.StringIO()
+                        csv.writer(text).writerows(rows)
+                        text.seek(0)
+                        df = pd.read_csv(
+                            text, index_col="gauge_id", dtype={"gauge_id": str}
+                        )
+                    else:
+                        df = pd.read_csv(
+                            fh, index_col="gauge_id", dtype={"gauge_id": str}
+                        )
                 df.index = df.index.astype(str)
                 dfs.append(df)
             except Exception as e:
@@ -92,10 +125,16 @@ class CamelsGb(HydroDataset):
         stations = self.read_object_ids().tolist()
         static = static.reindex(stations)
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"area": "area_km2", "gauge_lat": "lat"})
+        static = static.rename(
+            columns={
+                "area": "area_km2",
+                "gauge_lat": "lat",
+                "gauge_lon": "long",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         n = len(stations)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
@@ -115,7 +154,7 @@ class CamelsGb(HydroDataset):
         from tqdm import tqdm
         fs = self._make_s3fs()
         uri = str(self.data_source_dir).rstrip("/")
-        ts_base = f"{uri}/{self._DATA_REL}/timeseries"
+        ts_base = f"{uri}/{self._TS_REL}"
         t_start = self.default_t_range[0].replace("-", "")
         t_end = self.default_t_range[1].replace("-", "")
 
@@ -128,7 +167,7 @@ class CamelsGb(HydroDataset):
         data: dict[str, np.ndarray] = {vn: np.full((n, nt), np.nan) for vn in all_vars}
         print(f"Reading {n} stations from OSS...")
         for i, stn in enumerate(tqdm(stations, desc="CAMELS_GB zarr")):
-            fname = f"CAMELS_GB_hydromet_timeseries_{stn}_{t_start}-{t_end}.csv"
+            fname = f"camels_gb_v2_hydromet_daily_timeseries_{stn}_{t_start}-{t_end}.csv"
             path = f"{ts_base}/{fname}".removeprefix("s3://")
             try:
                 with fs.open(path) as fh:
@@ -141,7 +180,7 @@ class CamelsGb(HydroDataset):
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(min(n, 100), min(nt, 365)), dtype="float64")
@@ -172,7 +211,7 @@ class CamelsGb(HydroDataset):
 
     @property
     def default_t_range(self):
-        return ["1970-10-01", "2015-09-30"]
+        return ["1970-10-01", "2022-09-30"]
 
     # get the information of features from dataset file"CAMELSGB_EIDC_SupportingDocumentation"
     _subclass_static_definitions = {
@@ -193,51 +232,33 @@ class CamelsGb(HydroDataset):
             },
         },
         StandardVariable.PRECIPITATION: {
-            "default_source": "meteorological",
+            "default_source": "cehgear",
             "sources": {
-                "meteorological": {"specific_name": "pcp_mm", "unit": "mm/day"},
+                "cehgear": {"specific_name": "pcp_mm_cehgear", "unit": "mm/day"},
+                "haduk": {"specific_name": "pcp_mm_haduk", "unit": "mm/day"},
             },
         },
         StandardVariable.TEMPERATURE_MEAN: {
-            "default_source": "meteorological",
+            "default_source": "chess",
             "sources": {
-                "meteorological": {"specific_name": "airtemp_c_mean", "unit": "°C"},
+                "chess": {"specific_name": "airtemp_c_mean_chess", "unit": "°C"},
+                "haduk": {"specific_name": "airtemp_c_mean_haduk", "unit": "°C"},
             },
         },
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
-            "default_source": "meteorological",
+            "default_source": "chess",
             "sources": {
-                "meteorological": {"specific_name": "pet_mm", "unit": "mm/day"},
-                "with_interception": {
-                    "specific_name": "pet_mm_intercep",
+                "chess": {"specific_name": "pet_mm_chess", "unit": "mm/day"},
+                "hydrope": {"specific_name": "pet_mm_hydrope", "unit": "mm/day"},
+                "with_interception_chess": {
+                    "specific_name": "pet_mm_intercep_chess",
+                    "unit": "mm/day",
+                },
+                "with_interception_hydrope": {
+                    "specific_name": "pet_mm_intercep_hydrope",
                     "unit": "mm/day",
                 },
             },
         },
-        StandardVariable.RELATIVE_HUMIDITY: {
-            "default_source": "meteorological",
-            "sources": {
-                "meteorological": {"specific_name": "rh_", "unit": "g/kg"},
-            },
-        },
-        StandardVariable.SOLAR_RADIATION: {
-            "default_source": "meteorological",
-            "sources": {
-                "meteorological": {"specific_name": "solrad_wm2", "unit": "W/m^2"},
-            },
-        },
-        StandardVariable.LONGWAVE_SOLAR_RADIATION: {
-            "default_source": "meteorological",
-            "sources": {
-                "meteorological": {"specific_name": "lwsolrad_wm2", "unit": "W/m^2"},
-            },
-        },
-        StandardVariable.WIND_SPEED: {
-            "default_source": "meteorological",
-            "sources": {
-                "meteorological": {"specific_name": "windspeed_mps", "unit": "m/s"},
-            },
-        },
     }
-
 

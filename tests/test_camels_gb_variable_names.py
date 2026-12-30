@@ -12,16 +12,16 @@ from hydrodataset.camels_gb import CamelsGb
     "variables",
     [
         ["temperature_mean"],
-        ["relative_humidity"],
-        ["temperature_mean", "relative_humidity"],
+        ["precipitation"],
+        ["temperature_mean", "precipitation"],
     ],
 )
 def test_read_standard_variables_from_cache(monkeypatch, variables):
     reader = object.__new__(CamelsGb)
     cached = xr.Dataset(
         {
-            "airtemp_c_mean": (("basin", "time"), [[8.5, 9.0]]),
-            "rh_": (("basin", "time"), [[5.2, 5.4]]),
+            "airtemp_c_mean_chess": (("basin", "time"), [[8.5, 9.0]]),
+            "pcp_mm_cehgear": (("basin", "time"), [[5.2, 5.4]]),
         },
         coords={
             "basin": ["102001"],
@@ -38,7 +38,7 @@ def test_read_standard_variables_from_cache(monkeypatch, variables):
 
     expected = {
         "temperature_mean": [[8.5, 9.0]],
-        "relative_humidity": [[5.2, 5.4]],
+        "precipitation": [[5.2, 5.4]],
     }
     assert set(result.data_vars) == set(variables)
     for variable in variables:

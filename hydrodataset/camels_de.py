@@ -1,4 +1,4 @@
-﻿import os
+import os
 
 import numpy as np
 import pandas as pd
@@ -29,11 +29,11 @@ class CamelsDe(HydroDataset):
         "humidity_median":         "rh__med",
         "humidity_max":            "rh__max",
         "humidity_stdev":          "rh__std",
-        "radiation_global_mean":   "solrad_wm2_mean",
-        "radiation_global_min":    "solrad_wm2_min",
-        "radiation_global_median": "solrad_wm2_med",
-        "radiation_global_max":    "solrad_wm2_max",
-        "radiation_global_stdev":  "solrad_wm2_std",
+        "radiation_global_mean":   "swdownrad_wm2",
+        "radiation_global_min":    "swdownrad_wm2_spatmin",
+        "radiation_global_median": "swdownrad_wm2_spatmed",
+        "radiation_global_max":    "swdownrad_wm2_spatmax",
+        "radiation_global_stdev":  "swdownrad_wm2_spatstd",
         "temperature_mean":        "airtemp_c_mean",
         "temperature_min":         "airtemp_c_min",
         "temperature_max":         "airtemp_c_max",
@@ -46,6 +46,7 @@ class CamelsDe(HydroDataset):
         "CAMELS_DE_hydrologic_attributes.csv",
         "CAMELS_DE_landcover_attributes.csv",
         "CAMELS_DE_soil_attributes.csv",
+        "CAMELS_DE_simulation_benchmark.csv",
     ]
 
     def __init__(self, uri, region=None, download=False, cache_path=None):
@@ -56,7 +57,7 @@ class CamelsDe(HydroDataset):
         if str(uri).startswith("s3://"):
             return
         try:
-            self.aqua_fetch = CAMELS_DE(uri)
+            self.aqua_fetch = CAMELS_DE(uri, to_netcdf=False)
         except Exception:
             check_zip_extract = False
             zip_files = ["camels_de.zip"]
@@ -69,7 +70,7 @@ class CamelsDe(HydroDataset):
                     break
             if check_zip_extract:
                 hydro_file.zip_extract(self.data_source_dir.joinpath("CAMELS_DE"))
-            self.aqua_fetch = CAMELS_DE(uri)
+            self.aqua_fetch = CAMELS_DE(uri, to_netcdf=False)
 
     def read_object_ids(self) -> np.ndarray:
         uri = str(self.data_source_dir).rstrip("/")
@@ -103,10 +104,17 @@ class CamelsDe(HydroDataset):
         static = pd.concat(dfs, axis=1)
         static = static.loc[~static.index.duplicated(keep="first")]
         static.columns = self._clean_feature_names(list(static.columns))
-        static = static.rename(columns={"area": "area_km2", "gauge_lat": "lat"})
+        static = static.rename(
+            columns={
+                "area": "area_km2",
+                "gauge_lat": "lat",
+                "gauge_lon": "long",
+                "slope_fdc": "slope_",
+            }
+        )
 
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         ids = static.index.tolist()
         n = len(ids)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
@@ -149,7 +157,7 @@ class CamelsDe(HydroDataset):
                 print(f"  WARN {stn}: {e}")
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for vn in all_vars:
             arr = root.create_array(vn, shape=(n, nt), chunks=(min(n, 100), min(nt, 365)), dtype="float64")
@@ -202,7 +210,8 @@ class CamelsDe(HydroDataset):
         StandardVariable.WATER_LEVEL: {
             "default_source": "federal",
             "sources": {
-                "federal": {"specific_name": "water_level", "unit": "m"},
+                # CAMELS_DE Data Description: observed daily water level is in cm.
+                "federal": {"specific_name": "water_level_obs", "unit": "cm"},
             },
         },
         StandardVariable.PRECIPITATION: {
@@ -250,25 +259,31 @@ class CamelsDe(HydroDataset):
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "dwd",
             "sources": {
-                "dwd": {"specific_name": "solrad_wm2_mean", "unit": "W/m^2"},
+                "dwd": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
         StandardVariable.SOLAR_RADIATION_MIN: {
             "default_source": "dwd",
             "sources": {
-                "dwd": {"specific_name": "solrad_wm2_min", "unit": "W/m^2"},
+                "dwd": {"specific_name": "swdownrad_wm2_spatmin", "unit": "W/m^2"},
             },
         },
         StandardVariable.SOLAR_RADIATION_MAX: {
             "default_source": "dwd",
             "sources": {
-                "dwd": {"specific_name": "solrad_wm2_max", "unit": "W/m^2"},
+                "dwd": {"specific_name": "swdownrad_wm2_spatmax", "unit": "W/m^2"},
             },
         },
         StandardVariable.SOLAR_RADIATION_MEDIAN: {
             "default_source": "dwd",
             "sources": {
-                "dwd": {"specific_name": "solrad_wm2_med", "unit": "W/m^2"},
+                "dwd": {"specific_name": "swdownrad_wm2_spatmed", "unit": "W/m^2"},
+            },
+        },
+        StandardVariable.SOLAR_RADIATION_STD: {
+            "default_source": "dwd",
+            "sources": {
+                "dwd": {"specific_name": "swdownrad_wm2_spatstd", "unit": "W/m^2"},
             },
         },
         StandardVariable.RELATIVE_HUMIDITY: {

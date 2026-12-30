@@ -6,6 +6,12 @@ from typing import Optional
 
 from tqdm import tqdm
 from hydrodataset import HydroDataset, StandardVariable
+from hydrodataset.exceptions import (
+    DatasetNotReadyError,
+    DatasetPermissionError,
+    StationNotFoundError,
+    VariableNotFoundError,
+)
 from aqua_fetch import CAMELSH as _CAMELSH_Original
 
 
@@ -64,7 +70,7 @@ class Camelsh(HydroDataset):
 
     @property
     def default_t_range(self):
-        return ["1980-01-01", "2024-12-31"]
+        return ["1980-01-01", "2024-12-31 23:00"]
 
     def read_object_ids(self) -> np.ndarray:
         """List station IDs from Hourly2/Hourly2/ directory (local or OSS)."""
@@ -117,19 +123,25 @@ class Camelsh(HydroDataset):
         static = static.rename(columns=static_map)
         static.columns = self._clean_feature_names(list(static.columns))
         static.index.name = "basin"
+        # Attribute files contain every gauge in the source release, while the
+        # Hourly2 timeseries covers 5767 stations.  Restrict the attribute
+        # zarr to the same station axis as the timeseries.
+        stations = [str(s) for s in self.read_object_ids().tolist()]
+        static = static.reindex(stations)
 
         ids = static.index.tolist()
         n = len(ids)
         zarr_name = self._attributes_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
 
         root = zarr.open_group(out, mode="w", storage_options=opts, zarr_format=2)
         for col in static.columns:
-            vals = (
-                static[col].values.astype(str)
-                if static[col].dtype == object
-                else static[col].values
-            )
+            if static[col].dtype == object:
+                vals = np.asarray(
+                    static[col].where(static[col].notna(), "").astype(str), dtype=str
+                )
+            else:
+                vals = static[col].values
             arr = root.create_array(col, shape=(n,), chunks=(n,), dtype=vals.dtype)
             arr[:] = vals
             arr.attrs["_ARRAY_DIMENSIONS"] = ["basin"]
@@ -169,20 +181,20 @@ class Camelsh(HydroDataset):
         StandardVariable.LONGWAVE_SOLAR_RADIATION: {
             "default_source": "nldas",
             "sources": {
-                "nldas": {"specific_name": "lwdown", "unit": "W/m^2"},
+                "nldas": {"specific_name": "lwdownrad_wm2", "unit": "W/m^2"},
             },
         },
         # Shortwave radiation flux downwards (surface)
         StandardVariable.SOLAR_RADIATION: {
             "default_source": "nldas",
             "sources": {
-                "nldas": {"specific_name": "swdown", "unit": "W/m^2"},
+                "nldas": {"specific_name": "swdownrad_wm2", "unit": "W/m^2"},
             },
         },
-        # unit in aquafetch is mm/day.in paper is kg/m^2
+        # NLDAS PotEvap is hourly kg/m^2, numerically equivalent to mm/hour.
         StandardVariable.POTENTIAL_EVAPOTRANSPIRATION: {
             "default_source": "nldas",
-            "sources": {"nldas": {"specific_name": "pet_mm", "unit": "kg/m^2"}},
+            "sources": {"nldas": {"specific_name": "pet_mm", "unit": "mm/h"}},
         },
         StandardVariable.SURFACE_PRESSURE: {
             "default_source": "nldas",
@@ -258,6 +270,8 @@ class Camelsh(HydroDataset):
             "Tair": "airtemp_C_mean",
             "PotEvap": "pet_mm",
             "Rainf": "pcp_mm",
+            "SWdown": "swdownrad_wm2",
+            "LWdown": "lwdownrad_wm2",
             "streamflow": "q_cms_obs",
         }
 
@@ -291,8 +305,8 @@ class Camelsh(HydroDataset):
         times_ns = times.asi8
 
         zarr_name = self._timeseries_cache_filename.replace(".nc", ".zarr")
-        out, opts = self._zarr_path_and_opts(zarr_name)
-        chunk_t = 24 * 365 * 9  # 9-year hourly chunk (~378 MiB with chunk_b=1200)
+        out, opts = self._zarr_path_and_opts(zarr_name, write=True)
+        chunk_t = 24 * 365 * 2  # 2-year hourly chunk (~1 GiB with chunk_b=1200)
         chunk_b = min(batch_size, n)
 
         root = zarr.open_group(out, mode="a", storage_options=opts, zarr_format=2)
@@ -320,6 +334,15 @@ class Camelsh(HydroDataset):
             print("Pre-allocation done.")
         else:
             print(f"Resuming existing zarr store at {out}")
+            self._zarr_ensure_dynamic_vars(
+                root,
+                cleaned_var_lst,
+                n,
+                nt,
+                chunk_b,
+                chunk_t,
+                dtype="float32",
+            )
 
         progress = root["_progress"]
         n_batches = (n + batch_size - 1) // batch_size
@@ -560,8 +583,11 @@ class Camelsh(HydroDataset):
         # Process variable name mapping and data source selection
         for std_name in var_lst:
             if std_name not in self._dynamic_variable_mapping:
-                raise ValueError(
-                    f"'{std_name}' is not a recognized standard variable for this dataset."
+                raise VariableNotFoundError(
+                    f"'{std_name}' is not a recognized standard variable for this dataset.",
+                    missing=[std_name],
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
                 )
 
             mapping_info = self._dynamic_variable_mapping[std_name]
@@ -582,8 +608,11 @@ class Camelsh(HydroDataset):
             needs_suffix = is_explicit_source and len(sources_to_use) > 1
             for source in sources_to_use:
                 if source not in mapping_info["sources"]:
-                    raise ValueError(
-                        f"Source '{source}' is not available for variable '{std_name}'."
+                    raise VariableNotFoundError(
+                        f"Source '{source}' is not available for variable '{std_name}'.",
+                        missing=[std_name],
+                        dataset=self._release_dataset_id(),
+                        kind="timeseries",
                     )
 
                 actual_var_name = mapping_info["sources"][source]["specific_name"]
@@ -595,15 +624,9 @@ class Camelsh(HydroDataset):
         import glob
 
         batch_pattern = str(self.cache_dir / "batch*_camelsh_timeseries.nc")
-        batch_files = sorted(glob.glob(batch_pattern))
-
-        if not batch_files:
-            print("No batch cache files found, starting cache creation...")
-            self.cache_timeseries_xrdataset()
-            batch_files = sorted(glob.glob(batch_pattern))
-
-            if not batch_files:
-                raise FileNotFoundError("Cache creation failed, no batch files found")
+        batch_files = self._ensure_local_batch_files(
+            batch_pattern, generator=self.cache_timeseries_xrdataset
+        )
 
         print(f"Found {len(batch_files)} batch files")
 
@@ -617,10 +640,13 @@ class Camelsh(HydroDataset):
 
         # Iterate through batch files to find batches containing required stations
         relevant_datasets = []
+        opened_any = False
+        batch_errors = []
         for batch_file in batch_files:
             try:
                 # First open only coordinates, don't load data
                 ds_batch = xr.open_dataset(batch_file)
+                opened_any = True
                 batch_basins = [str(b) for b in ds_batch.basin.values]
 
                 # Check if this batch contains required stations
@@ -637,8 +663,19 @@ class Camelsh(HydroDataset):
                     ]
                     if missing_vars:
                         ds_batch.close()
-                        raise ValueError(
-                            f"Batch {os.path.basename(batch_file)} missing variables: {missing_vars}"
+                        reverse_rename_map = {
+                            actual: standard
+                            for actual, standard in rename_map.items()
+                        }
+                        missing_std = [
+                            reverse_rename_map.get(var, var)
+                            for var in missing_vars
+                        ]
+                        raise VariableNotFoundError(
+                            f"Batch {os.path.basename(batch_file)} missing variables: {missing_std}",
+                            missing=missing_std,
+                            dataset=self._release_dataset_id(),
+                            kind="timeseries",
                         )
 
                     # Select variables and stations
@@ -652,13 +689,32 @@ class Camelsh(HydroDataset):
                 else:
                     ds_batch.close()
 
+            except VariableNotFoundError:
+                raise
+            except PermissionError as e:
+                raise DatasetPermissionError(
+                    f"Permission denied while reading batch file "
+                    f"{os.path.basename(batch_file)}.",
+                    dataset=self._release_dataset_id(),
+                    operation="reading timeseries batch cache",
+                ) from e
             except Exception as e:
+                batch_errors.append(e)
                 print(f"Failed to read batch file {batch_file}: {e}")
                 continue
 
         if not relevant_datasets:
-            raise ValueError(
-                f"Specified stations not found in any batch files: {gage_id_lst}"
+            if batch_errors and not opened_any:
+                raise DatasetNotReadyError(
+                    "No timeseries batch cache could be opened: "
+                    f"{[os.path.basename(f) for f in batch_files]}.",
+                    dataset=self._release_dataset_id(),
+                ) from batch_errors[0]
+            raise StationNotFoundError(
+                f"Specified stations not found in any batch files: {gage_id_lst}",
+                missing=gage_id_lst,
+                dataset=self._release_dataset_id(),
+                kind="timeseries",
             )
 
         print(f"Reading data from {len(relevant_datasets)} batches...")
@@ -674,8 +730,16 @@ class Camelsh(HydroDataset):
 
         # Ensure stations are arranged in input order
         if len(gage_id_lst) > 0:
-            # Only select actually existing stations
             existing_basins = [b for b in gage_id_lst if b in final_ds.basin.values]
+            missing_basins = [b for b in gage_id_lst if b not in existing_basins]
+            if missing_basins:
+                raise StationNotFoundError(
+                    "Requested station(s) not found in timeseries data: "
+                    f"{missing_basins}",
+                    missing=missing_basins,
+                    dataset=self._release_dataset_id(),
+                    kind="timeseries",
+                )
             if existing_basins:
                 final_ds = final_ds.sel(basin=existing_basins)
 

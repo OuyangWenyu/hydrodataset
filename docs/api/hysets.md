@@ -29,6 +29,10 @@ Timeseries variables available:
 - Potential evapotranspiration
 - And additional variables depending on the dataset
 
+**Unit note:** `surface_pressure` is served as `airpres_hpa` in `hPa`; the
+source ERA5 NetCDF stores Pa, so the local reader and Zarr writer apply a
+`0.01` conversion.
+
 ## Usage
 
 ### Basic Usage

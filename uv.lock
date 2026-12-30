@@ -282,15 +282,15 @@ wheels = [
 
 [[package]]
 name = "aqua-fetch"
-version = "1.1.0"
+version = "1.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/17/9f5669133e37314f8f6613f39bc02d03729f1faeb02c116f59e2aec893d1/aqua_fetch-1.1.0.tar.gz", hash = "sha256:bf4eb8dfeaba8b520640bb316a55877a5caf53dc887f01fd7a97704c551e1ceb", size = 352261, upload-time = "2026-07-29T14:53:04.314Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/75/a9/ab4298d6b2bdd2f97d271836277a24e4ea6d0fa608af4422172629ac5771/aqua_fetch-1.2.1.tar.gz", hash = "sha256:c9e1fa822ad566a513ee64e92ff3e8b19e14898652b424f24cd53b9ecb462726", size = 466899, upload-time = "2026-10-12T13:49:22.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/1a/e8efe904da305ff7ca403c100a6fcaee9a417084b9f3c9e11d67ab27a4d4/aqua_fetch-1.1.0-py3-none-any.whl", hash = "sha256:e1f81b80db541591fdbcd0608cc48da9957053a9d4f07116662edb0decdbaf1d", size = 365775, upload-time = "2026-07-29T14:53:02.538Z" },
+    { url = "https://files.pythonhosted.org/packages/05/e5/783d9f257d0142541ca546aa9735e191052629fa1dd983fc6f1cc247e95f/aqua_fetch-1.2.1-py3-none-any.whl", hash = "sha256:4d43e19660ef59644a203cf4262426cee034c322a008422033218a4214be4f19", size = 510253, upload-time = "2026-10-12T13:49:20.541Z" },
 ]
 
 [package.optional-dependencies]
@@ -1949,7 +1949,7 @@ release = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aqua-fetch", extras = ["all"], specifier = ">=1.1.0" },
+    { name = "aqua-fetch", extras = ["all"], specifier = ">=1.2.1" },
     { name = "black", marker = "extra == 'dev'" },
     { name = "black", marker = "extra == 'lint'" },
     { name = "bokeh", specifier = ">=2.4.2" },
