@@ -27,6 +27,7 @@ import socket
 import subprocess
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -373,13 +374,18 @@ def collect_zarr_tree_checksum(
     if isinstance(paths, dict):
         paths = list(paths)
 
-    objects = []
-    for path in sorted(str(p) for p in paths):
+    sorted_paths = sorted(str(p) for p in paths)
+    object_paths = []
+    for path in sorted_paths:
         if path.endswith("/"):
             continue
         relative = path[len(prefix):].lstrip("/")
         if not relative:
             continue
+        object_paths.append((path, relative))
+
+    def _hash_object(item):
+        path, relative = item
         digest = hashlib.sha256()
         size = 0
         with fs.open(path, "rb") as fh:
@@ -389,13 +395,24 @@ def collect_zarr_tree_checksum(
                     break
                 digest.update(chunk)
                 size += len(chunk)
-        objects.append(
-            {
-                "path": relative,
-                "size": size,
-                "sha256": digest.hexdigest(),
-            }
-        )
+        return {
+            "path": relative,
+            "size": size,
+            "sha256": digest.hexdigest(),
+        }
+
+    # Object-tree hashing is dominated by per-object GET latency on cloud
+    # stores.  Publishers can opt into bounded concurrency; the default stays
+    # sequential for deterministic behavior in minimal test/fake filesystems.
+    try:
+        workers = int(os.environ.get("HYDRODATASET_CHECKSUM_WORKERS", "1"))
+    except ValueError:
+        workers = 1
+    if workers > 1 and len(object_paths) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            objects = list(pool.map(_hash_object, object_paths))
+    else:
+        objects = [_hash_object(item) for item in object_paths]
 
     objects.sort(key=lambda item: item["path"])
     tree_lines = [

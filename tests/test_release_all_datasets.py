@@ -404,6 +404,26 @@ def test_optional_stations_component_is_versioned_and_verified(fake_s3):
     }
 
 
+def test_parallel_tree_checksum_matches_sequential(fake_s3, monkeypatch):
+    for index in range(12):
+        fake_s3.add(
+            f"bucket/zarr/parallel/releases/rel-A/attributes.zarr/part-{index}",
+            f"chunk-{index}".encode(),
+        )
+    monkeypatch.setenv("HYDRODATASET_CHECKSUM_WORKERS", "1")
+    sequential = release.collect_zarr_tree_checksum(
+        fake_s3,
+        "s3://bucket/zarr/parallel/releases/rel-A/attributes.zarr",
+    )
+    monkeypatch.setenv("HYDRODATASET_CHECKSUM_WORKERS", "8")
+    parallel = release.collect_zarr_tree_checksum(
+        fake_s3,
+        "s3://bucket/zarr/parallel/releases/rel-A/attributes.zarr",
+    )
+    assert parallel == sequential
+    assert len(parallel["objects"]) == 12
+
+
 def test_all_cloud_zarr_wrappers_are_release_aware():
     import hydrodataset.bull as bull
     import hydrodataset.camels_aus as camels_aus
