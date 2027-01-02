@@ -153,24 +153,28 @@ s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── staging/<staging_id>/            # resumable build area
 ├── releases/<release_id>/
 │   ├── reserved.json                # create-only id reservation
-│   ├── sealed.json                  # completion marker, written last
+│   ├── sealed.json                  # pending seal record finalized by decision
 │   ├── attributes.zarr
 │   ├── timeseries.zarr
 │   ├── stations.zarr                # optional, LamaH-CE
 │   ├── manifest.json
 │   └── basins.json
-└── locks/                           # release and staging build locks
+└── locks/                           # leases, decisions and diagnostics
 ```
 
 The release layout records provenance and full object-tree checksums in
 `manifest.json` and is selected with `release=...` or the highest commit under
-`commits/`. `current.json` is only a cache of that commit. Legacy flat stores
+`commits/`. `current.json` is only a cache of that commit: it is updated with
+ETag-conditional writes on AWS S3/MinIO and left untouched on Alibaba Cloud
+OSS, where consumers must read the commit log. Legacy flat stores
 (`zarr/{dataset}_timeseries.zarr` / `..._attributes.zarr`) remain a code-level
-fallback only when a dataset has no `current.json` yet. In the published
+fallback only when a dataset has neither commits nor a `current.json` yet. In the published
 `hydrodataset` bucket, legacy flat stores were removed and 27 release roots are
-available (`camels_us` at `2026.12.3`, the other 26 at `2026.12.0`); CAMELS-NZ
-daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is
-published).
+available (`camels_us` at `2027.01.0`, sealed and promoted at revision 1; the
+other 26 at `2026.12.0`). The older CAMELS-US `2026.12.x` releases remain
+readable as legacy unsealed releases; HydroSystem's strict release verifier
+requires the sealed `2027.01.0` release. CAMELS-NZ daily (`camels_nz_d`) has no
+cloud cache yet (only hourly `camels_nz_h` is published).
 
 ### Can I use cloud reads with a read-only OSS account?
 
@@ -178,7 +182,7 @@ Use an explicit release and `read_only=True`:
 
 ```python
 ds = open_dataset(
-    "camels_us", source="cloud", release="2026.12.3", read_only=True
+    "camels_us", source="cloud", release="2027.01.0", read_only=True
 )
 ```
 
@@ -194,10 +198,14 @@ permission and readiness failures raise `StationNotFoundError`,
 `DatasetNotReadyError` respectively.
 
 All cloud Zarr readers expose `release` and `read_only`. For a dataset without
-a `current.json`, a normal non-pinned read can still generate a missing legacy
-store; once `current.json` exists, a missing release component is an error
-rather than an implicit regeneration. Use writable credentials when publishing
-or pre-build the store.
+commits or `current.json`, existing legacy flat stores remain readable; a
+normal non-pinned read that finds no store enters the cache-generation path.
+For release-aware readers that path builds a reserved release under the default
+id in the same process but does not seal or promote it; use explicit
+`release` + `seal_release()`/`promote_release()` (or staging) to publish it for
+other processes. Once a release pointer exists, a missing release component is
+an error rather than an implicit regeneration. Use writable credentials when
+publishing or pre-build the store.
 
 ### How do I verify a release wasn't altered?
 
@@ -208,15 +216,17 @@ Verify explicitly with:
 
 ```python
 ds = open_dataset(
-    "camels_us", source="cloud", release="2026.12.3", read_only=True
+    "camels_us", source="cloud", release="2027.01.0", read_only=True
 )
 report = ds.verify_release()
 ```
 
 This recomputes the object trees and checks the sidecars, `basins.json` and
-manifest; a mismatch raises `ReleaseIntegrityError`. Releases published before
-this metadata was added do not have `checksum.components`; publish a new
-release to get verifiable checksums.
+manifest; a mismatch raises `ReleaseIntegrityError`. When a seal marker is
+present, its matching lease decision is required as well; `sealed.json` without
+the winning `sealed` decision is only a pending seal record and is not
+promotable. Releases published before this metadata was added do not have
+`checksum.components`; publish a new release to get verifiable checksums.
 
 ### Can two publishers write the same release at once?
 
@@ -227,12 +237,16 @@ automatically; wrap the build, `seal_release()` and promote sequence in
 `with ds.publish_lock():` to hold one lock across the whole build. A crashed
 publisher leaves a lease that must be revoked explicitly with
 `ds.force_unlock_release(release_id)` (or `force_unlock_staging(staging_id)`)
-after confirming no publisher is still running. Revocation is bound to the
-inspected generation and never touches another release/staging lock.
+after confirming no publisher is still running. Release, revocation and sealing
+compete for one create-only decision object per generation; only the winner
+ends that lease. Revocation is bound to the inspected generation and never
+touches another release/staging lock. If a seal decision has already won,
+`force_unlock_*` cannot revoke it.
 
-`current.json` has no lock: `promote_release()` is its only writer and appends
-an immutable commit with create-only CAS. A stale process can only attempt the
-next revision; because that object already exists, it receives
+`current.json` has no lock: `promote_release()` appends an immutable commit
+with create-only CAS and, on AWS S3/MinIO, advances the cache with an
+ETag-conditional write; on OSS the cache is left untouched. A stale process can
+only attempt the next revision; because that object already exists, it receives
 `ReleaseConflictError` instead of overwriting the newer current release.
 
 ### The first cloud read is slow. Is this normal?
@@ -240,7 +254,9 @@ next revision; because that object already exists, it receives
 Published releases are pre-built, so a read does not regenerate the cache; the
 first read still fetches metadata and needed data chunks from OSS, which can
 take longer than later reads. Only a dataset without a release pointer may
-generate a legacy Zarr cache on a non-pinned first read.
+enter the cache-generation path on a non-pinned first read; for release-aware
+readers this creates a reserved, unsealed release in the current process, not
+a published cache.
 
 ## Usage & Examples
 

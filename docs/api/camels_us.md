@@ -47,7 +47,7 @@ from hydrodataset import open_dataset
 ds = open_dataset(
     "camels_us",
     source="cloud",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
 )
 print(ds.release_id, ds.manifest)
@@ -63,7 +63,7 @@ ds = open_dataset(
     "camels_us",
     source="cloud",
     uri="s3://my-bucket/team-a/exp-1",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
 )
 
@@ -71,8 +71,8 @@ ds = open_dataset(
 ds = open_dataset(
     "camels_us",
     source="cloud",
-    attributes_uri="s3://my-bucket/releases/2026.12.3/attributes.zarr",
-    timeseries_uri="s3://my-bucket/releases/2026.12.3/timeseries.zarr",
+    attributes_uri="s3://my-bucket/releases/2027.01.0/attributes.zarr",
+    timeseries_uri="s3://my-bucket/releases/2027.01.0/timeseries.zarr",
 )
 ```
 
@@ -86,7 +86,7 @@ version.
 
 ```python
 ds = open_dataset(
-    "camels_us", source="cloud", release="2026.12.3", read_only=True
+    "camels_us", source="cloud", release="2027.01.0", read_only=True
 )
 report = ds.verify_release()
 assert report["verified"]
@@ -94,7 +94,9 @@ assert report["verified"]
 
 `verify_release()` recomputes the full Zarr object-tree checksum for the
 published components and checks their sidecars, `basins.json`, and the
-manifest; a mismatch raises `ReleaseIntegrityError`.
+manifest; a mismatch raises `ReleaseIntegrityError`. When a seal marker exists,
+its matching lease decision is required too; a `sealed.json` without the
+winning `sealed` decision is still a pending seal.
 
 Publishers can hold one lock across both cache writers and the seal step:
 
@@ -111,14 +113,21 @@ publisher.promote_release("2026.12.4", expected_revision=expected)
 ```
 
 The build lock is stored under `locks/releases/<release_id>/` as a
-generation lease created by atomic conditional object creation.
+generation lease created by atomic conditional object creation. Release,
+revocation and sealing compete for one create-only decision object per
+generation; the winning decision ends that lease. `seal_release()` verifies the
+complete release, writes a pending `sealed.json` bound to the lease, then
+commits the generation decision; only the winning `sealed` decision makes the
+release promotable.
 `force_unlock_release(release_id)` revokes only that release's inspected
 generation; staging builds use `force_unlock_staging(staging_id)`.
-`seal_release()` verifies the complete release and writes the completion
-marker; `promote_release()` is the only writer of `current.json` and appends an
-immutable commit with create-only CAS. It returns an idempotent success when
-the target is already current and raises `ReleaseConflictError` when another
-publication advanced the pointer.
+`promote_release()` appends an immutable commit with create-only CAS and, on
+AWS S3/MinIO, advances the advisory `current.json` cache with an
+ETag-conditional write; on Alibaba Cloud OSS the cache is left untouched and
+the commit log is authoritative. It returns an idempotent success when the
+target is already current and raises `ReleaseConflictError` when another
+publication advanced the pointer. `force_unlock_*` cannot revoke an already
+winning seal decision.
 
 The release layout and manifest/current-pointer scheme are described in
 [Local vs Cloud Data Access](../usage.md#versioned-and-strictly-read-only-cloud-reads).

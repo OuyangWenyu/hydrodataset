@@ -66,9 +66,9 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus a commit log under `commits/` and a cached `current.json` pointer. Releases are built, sealed (`sealed.json`) and promoted in separate steps. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
-- Releases are selected through the highest commit under `commits/` (cached in `current.json`) or an explicit `release=...`. In the published bucket all 27 release roots are populated (`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is published). The code retains a legacy flat fallback for repositories whose datasets have no `current.json`.
-- For an unpublished dataset, normal non-pinned cloud reads can still generate a missing legacy store; once `current.json` exists, a missing release component raises `ReleaseNotReadyError`. A `read_only=True` instance never generates, deletes or overwrites anything.
+- All cloud Zarr readers are release-aware and publish immutable releases under `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` with `attributes.zarr`, `timeseries.zarr`, `manifest.json` and `basins.json`, plus an authoritative commit log under `commits/` and an advisory `current.json` cache (maintained on AWS S3/MinIO; left untouched on Alibaba Cloud OSS). Releases are built, sealed through a lease decision (`sealed.json` plus `decision.json`) and promoted in separate steps. LamaH-CE additionally stores its auxiliary stream topology as `stations.zarr`.
+- Releases are selected through the highest commit under `commits/` or an explicit `release=...`. In the published bucket all 27 release roots are populated (`camels_us` at `2027.01.0`, sealed and promoted at revision 1; the other 26 roots at `2026.12.0`) and legacy flat stores were removed; the older CAMELS-US `2026.12.x` releases remain readable as legacy unsealed releases. CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet (only hourly `camels_nz_h` is published). The code retains a legacy flat fallback for repositories whose datasets have no commits or `current.json`.
+- For an unpublished dataset, an existing legacy flat store remains readable. If no store exists, a normal non-pinned read enters the cache-generation path; for release-aware readers that path builds a reserved release under the default id in the same process but does not seal or promote it. Use an explicit `release` plus build/seal/promote (or staging) for a release that other processes can read. Once a release pointer exists, a missing release component raises `ReleaseNotReadyError`. A `read_only=True` instance never generates, deletes or overwrites anything.
 
 ```python
 from hydrodataset import resolve_data_path, open_dataset
@@ -93,12 +93,12 @@ Every cloud Zarr wrapper (`CamelsUs`, `CamelsFi`, `CamelsFr`, `Hysets`,
 `Camelsh`, `Caravan`, `Estreams`, `LamahCe`, and the other datasets listed
 under [Supported Datasets](index.md#supported-datasets)) supports the release layout
 agreed in issue #34. A release is identified by an immutable, human-readable
-`release_id` (for example `2026.12.3`); software and dataset provenance live
+`release_id` (for example `2027.01.0`); software and dataset provenance live
 in `manifest.json`:
 
 ```text
 s3://<bucket>/[prefix/]zarr/<dataset>/
-├── current.json                   # advisory cache: {"release_id", "revision"}
+├── current.json                   # advisory cache: {"release_id", "revision"} (AWS/MinIO only)
 ├── commits/
 │   └── 00000000000000000001.json  # authoritative, append-only pointer revisions
 ├── staging/
@@ -118,18 +118,25 @@ s3://<bucket>/[prefix/]zarr/<dataset>/
 │       ├── timeseries.zarr
 │       └── stations.zarr           # optional (LamaH-CE)
 └── locks/
-    ├── releases/<release_id>/...
+    ├── releases/<release_id>/
+    │   ├── 00000000000000000001.json            # lease
+    │   ├── 00000000000000000001.decision.json   # released/revoked/sealed outcome
+    │   └── ...
     └── staging/<staging_id>/...
 ```
 
 The published bucket currently has 27 release roots: `camels_us` at
-`2026.12.3`, and the other 26 published roots at `2026.12.0`. CAMELS-NZ daily
+`2027.01.0`, and the other 26 published roots at `2026.12.0`. The older
+CAMELS-US `2026.12.0`–`2026.12.3` releases predate sealed markers and commit
+logs and remain readable only as legacy unsealed releases; HydroSystem's
+strict release verifier requires the sealed `2027.01.0` release. CAMELS-NZ daily
 (`camels_nz_d`) has no cloud cache yet; only hourly `camels_nz_h` is published.
 
 The highest-numbered commit under `commits/` is authoritative. On AWS S3 and
 MinIO, promotion updates the advisory `current.json` cache with a conditional
 write so an older revision cannot replace a newer cached revision. For Alibaba
-Cloud OSS endpoints the publisher leaves `current.json` untouched. Repositories
+Cloud OSS endpoints the publisher leaves `current.json` untouched, so clients
+that only read `current.json` must use the commit log on OSS. Repositories
 created before the commit log existed only have `current.json` (without a
 `revision` field); they remain readable and are treated as revision `0`.
 Production and reproducible runs should pin the release:
@@ -140,7 +147,7 @@ from hydrodataset import open_dataset
 ds = open_dataset(
     "camels_us",
     source="cloud",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
 )
 
@@ -171,7 +178,7 @@ ds = open_dataset(
     "camels_us",
     source="cloud",
     uri="s3://my-bucket/team-a/exp-1",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
     storage_options={
         "endpoint_url": "https://oss-cn-beijing.aliyuncs.com",
@@ -182,7 +189,7 @@ ds = open_dataset(
 ```
 
 The resulting release path is
-`s3://my-bucket/team-a/exp-1/zarr/camels_us/releases/2026.12.3/`. Explicit
+`s3://my-bucket/team-a/exp-1/zarr/camels_us/releases/2027.01.0/`. Explicit
 `storage_options["bucket"]` / `storage_options["prefix"]` override the URI
 binding; otherwise URI > global `storage.s3` configuration. A bound reader
 never falls back to the global bucket or another release.
@@ -197,8 +204,8 @@ locations explicitly. They can be S3 URIs or bound store objects understood by
 ds = open_dataset(
     "camels_us",
     source="cloud",
-    attributes_uri="s3://my-bucket/releases/2026.12.3/attributes.zarr",
-    timeseries_uri="s3://my-bucket/releases/2026.12.3/timeseries.zarr",
+    attributes_uri="s3://my-bucket/releases/2027.01.0/attributes.zarr",
+    timeseries_uri="s3://my-bucket/releases/2027.01.0/timeseries.zarr",
     read_only=True,
 )
 ```
@@ -238,16 +245,22 @@ To publish a new release explicitly, use a writable instance with an explicit
    metadata and checksums; it never writes `current.json`. Before the first
    final-directory write the release id is reserved atomically. Final release
    components are write-once, and an interrupted final build permanently burns
-   that id. Use a new release id, or build in staging, to retry.
+   that id; this includes `KeyboardInterrupt` and `SystemExit` after the
+   reservation. Use a new release id, or build in staging, to retry.
 2. **Seal** — `seal_release()` verifies the complete manifest, component
-   checksums/sidecars and `basins.json`, then prepares `sealed.json`. Sealing
-   and revocation compete to create the same generation decision. A release
-   becomes eligible for promotion once the seal decision exists, even if the
-   original publisher exits before receiving its response.
-3. **Promote** — `promote_release()` is the only writer of `current.json`. It
-   verifies the sealed release and appends an immutable commit object with a
-   create-only conditional PUT. The commit sequence is the authoritative
-   current pointer; where enabled, `current.json` is updated as its cache.
+   checksums/sidecars and `basins.json`, writes a pending `sealed.json` bound
+   to the lease generation/token, and commits the generation's decision.
+   Sealing and revocation compete to create that single decision object: if
+   revocation wins, the final id is burned and the pending seal is not
+   promotable; if sealing wins, a later revocation cannot replace the
+   decision. A release becomes eligible for promotion only once the seal
+   decision exists, even if the original publisher exits before receiving its
+   response.
+3. **Promote** — `promote_release()` appends an immutable commit object with a
+   create-only conditional PUT on `commits/`. The commit sequence is the
+   authoritative current pointer. On AWS S3/MinIO it also advances
+   `current.json` with an ETag-conditional write; on OSS `current.json` is left
+   untouched and consumers must read the commit log.
 
 ```python
 ds = open_dataset("camels_fr", source="cloud", release="2026.12.1")
@@ -267,6 +280,12 @@ the newer pointer intact. If the target is already current — including after a
 lost response where the commit succeeded — promotion returns an idempotent
 success with `already_current=True`. A retry after a failed `current.json`
 cache write also succeeds because the commit is authoritative.
+
+`sealed.json` alone is not proof of a sealed release: it is a pending seal
+record. `read_sealed_marker()` and `promote_release()` accept it only when the
+matching generation decision has outcome `sealed`. The decision objects under
+`locks/` are therefore part of the seal record and must be retained for as long
+as the release may be promoted.
 
 ### Resumable staging builds
 
@@ -291,7 +310,9 @@ resumed.promote_release("2026.12.1", expected_revision=resumed.current_revision)
 
 Staging writers read dependencies from completed components recorded in the same
 staging manifest. An interrupted component must finish before a dependent writer
-can read it. Staging builds never move `current.json`. Sealing copies the verified staging
+can read it; a staging Zarr directory without a manifest completion record
+raises `ReleaseNotReadyError` and is never read from the final release or a
+legacy flat store. Staging builds never move `current.json`. Sealing copies the verified staging
 tree into a freshly reserved final directory (server-side copy on object
 stores), verifies the final tree and commits the seal decision. If the intended
 final id was already burned, open a new instance with a fresh release id and
@@ -371,7 +392,7 @@ Verify a release explicitly (this recomputes the full tree and can be slow):
 ds = open_dataset(
     "camels_us",
     source="cloud",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
 )
 report = ds.verify_release()
@@ -379,7 +400,9 @@ print(report["verified"], report["components"])
 ```
 
 The verifier checks both stores, their sidecars, `basins.json`, and the
-manifest fields. Any mismatch raises `ReleaseIntegrityError`. Manifests
+manifest fields. When a seal marker is present, its matching lease decision is
+validated as well; a pending `sealed.json` without the winning decision is
+reported as not sealed. Any mismatch raises `ReleaseIntegrityError`. Manifests
 published before tree checksums were introduced do not contain the
 `checksum.components` block and cannot be verified with this method; publish a
 new release to get full verification metadata.
@@ -390,6 +413,7 @@ Build locks live outside the release and staging trees:
 
 ```text
 zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.json
+zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.decision.json
 zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.released.json
 zarr/<dataset>/locks/releases/<release_id>/00000000000000000001.revoked.json
 zarr/<dataset>/locks/staging/<staging_id>/...
@@ -401,7 +425,8 @@ conditional PUT (AWS S3/MinIO `If-None-Match: *`, Alibaba Cloud OSS
 lock at the same time. Sealing, release and revocation compete for one
 create-only `.decision.json` object per generation. The winning decision ends
 that lease. Release and revocation also record `.released` and `.revoked`
-markers for diagnostics.
+markers for diagnostics; sealing records the winning outcome in the decision and
+uses the pending `sealed.json` plus that decision as the release seal.
 
 `cache_attributes_to_zarr()` and `cache_timeseries_to_zarr()` acquire the lock
 automatically. To keep a multi-step publication under one lock, wrap the whole
@@ -431,13 +456,20 @@ ds.force_unlock_staging("build-2026-12-01")  # one staging build lock
   touches another release lock, another staging lock, or a newer generation.
   There is no dataset pointer lock: the current pointer is changed only by
   append-only commit CAS, so an old process cannot overwrite a newer commit
-  even if its build lock expired or was taken over.
-- `seal_release()` revalidates the exact lease generation immediately before
-  and after writing `sealed.json`. If the lock was revoked or taken over while
-  verification was running, sealing raises `ReleaseLockError` and the final
-  id is burned. A lost `sealed.json` response is treated as idempotent only
-  while the same generation is still held; `promote_release()` rejects burned
-  releases.
+  even if its build lock expired or was taken over. If a seal decision has
+  already won, `force_unlock_release()`/`force_unlock_staging()` cannot revoke
+  that decision.
+- `seal_release()` revalidates the exact lease generation before preparing
+  `sealed.json` and again before committing the generation decision. If the
+  lock was revoked or taken over during verification, sealing raises
+  `ReleaseLockError` and the final id is burned. A pending `sealed.json` without
+  the matching `sealed` decision is not promotable; `promote_release()` rejects
+  burned releases.
+- On AWS S3 and MinIO, `promote_release()` updates the advisory `current.json`
+  cache with `If-Match` (or `If-None-Match: *` when it is absent) and retries
+  on a 412/409 ETag conflict. On Alibaba Cloud OSS it leaves `current.json`
+  untouched; authoritative reads use the highest commit. `current.json` is
+  never used as authority once any commit object exists.
 - `publish_lock` is available for every release-aware cloud reader. Readers
   and `promote_release()` never need a build lock; `seal_release()` uses the
   same build lock as the writers (or reuses an outer `publish_lock`). Normal
@@ -455,12 +487,15 @@ The base class automatically wraps its `cache_attributes_to_zarr`,
 `cache_timeseries_to_zarr`, `cache_stations_to_zarr` and `read_object_ids`
 methods: writers acquire the build lock, reserve the final id when needed and
 install manifest/checksum metadata, while `seal_release()` and
-`promote_release()` implement the completion and pointer steps. The base also
+`promote_release()` implement the seal decision and pointer steps.
+`promote_release()` appends an immutable commit and updates the advisory
+`current.json` cache only on AWS S3/MinIO; OSS consumers read the commit log.
+The base also
 exposes `current_revision` (the authoritative commit revision) and legacy
 `release_id` / `manifest` properties; station listings prefer the release Zarr
 coordinate. Legacy flat Zarr paths also respect the bound prefix
 (`s3://<bucket>/<prefix>/zarr/...`) and remain a code-level fallback for
-repositories whose datasets have no `current.json`; they were removed from the
+repositories whose datasets have no commits or `current.json`; they were removed from the
 published bucket.
 
 The CLI exposes the same `--source` switch:
@@ -475,9 +510,12 @@ hydrodataset info camels_us --source cloud
 > **Note**: `storage.s3.*` contains credentials — never commit it to a repository.
 
 !!! warning "Non-pinned reads on unpublished datasets can write to OSS"
-    A dataset without a `current.json` can still generate a missing legacy
-    Zarr store on a normal non-pinned cloud read (and may remove an existing
-    prefix first); this is independent of the wrapper's `download` flag. Use
+    A dataset without an existing release pointer can write during a normal
+    non-pinned cloud read. For release-aware readers, cache generation builds a
+    reserved release under the default release id in the current process but
+    does not seal or promote it; other processes will not see it as current
+    until explicit `seal_release()`/`promote_release()` (or a staging build)
+    publishes it. This is independent of the wrapper's `download` flag. Use
     writable credentials for cache generation or pre-build the stores. An
     explicit `release` is strict even without `read_only=True`; combining it
     with `read_only=True` is recommended for all read-only credentials.
@@ -779,11 +817,13 @@ ts_data = ds.read_ts_xrdataset(...)  # Instant!
 
 With `source="cloud"`, analysis-ready data is stored as release-versioned Zarr
 on OSS. In the published bucket all 27 release roots are populated
-(`camels_us` at `2026.12.3`, the other 26 roots at `2026.12.0`) and legacy flat
+(`camels_us` at `2027.01.0`, the other 26 roots at `2026.12.0`) and legacy flat
 stores were removed; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet.
 The code retains a legacy flat fallback for repositories whose datasets have
-no `current.json`; for such unpublished datasets a normal non-pinned read may
-generate a store, while a version-pinned/read-only instance does not.
+no commits or `current.json`; for such unpublished datasets a normal
+non-pinned read may trigger cache generation. For release-aware readers that
+creates a reserved release in the current process without sealing or promoting
+it; a version-pinned/read-only instance never generates anything.
 
 ### Cloud Zarr Caches
 
@@ -796,17 +836,18 @@ s3://<bucket>/[prefix/]zarr/<dataset>/
 ├── staging/<staging_id>/          # resumable build area
 ├── releases/<release_id>/
 │   ├── reserved.json
-│   ├── sealed.json
+│   ├── sealed.json                # pending seal record
 │   ├── manifest.json
 │   ├── basins.json
 │   ├── attributes.zarr
 │   ├── timeseries.zarr
 │   └── stations.zarr              # optional (LamaH-CE)
-└── locks/                         # release and staging build locks
+└── locks/                         # leases, decisions and diagnostics
 ```
 
 The highest commit under `commits/` selects the default release, and
-`current.json` caches it; an explicit `release=...` pins an immutable one.
+`current.json` caches it on AWS S3/MinIO (OSS leaves it untouched); an explicit
+`release=...` pins an immutable one.
 Release stores are built by the cache writers, sealed with `seal_release()`
 and made current with `promote_release()` (see [Versioned and strictly
 read-only cloud
@@ -858,9 +899,9 @@ All other datasets (the CAMELS series, LamaH, Simbi, …) write the full
 timeseries cache in one pass and take no `batch_size` argument.
 
 Once published, `read_ts_xrdataset` / `read_attr_xrdataset` read directly from
-the release selected by the highest commit (cached in `current.json`) or by
-`release=...`. A sealed release is never silently overwritten; publish a new
-release id to refresh the data.
+the release selected by the highest commit (cached in `current.json` on AWS
+S3/MinIO) or by `release=...`. A sealed release is never silently overwritten;
+publish a new release id to refresh the data.
 
 #### Cloud configuration
 

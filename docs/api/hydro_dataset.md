@@ -52,12 +52,22 @@ Cloud Zarr subclasses set `_use_release_versioning = True` and forward
 `cache_stations_to_zarr` and `read_object_ids` so that:
 
 - writers acquire the generation-based build lock, reserve the final release
-  id when needed and record `manifest.json`, `basins.json` and checksums;
-- `seal_release()` verifies the complete build and commits the seal through
-  its generation's lease decision. `promote_release(release_id,
-  expected_revision=...)` appends an immutable commit with create-only CAS;
+  id when needed and record `manifest.json`, `basins.json` and checksums. A
+  final build interrupted by an exception (including `KeyboardInterrupt` and
+  `SystemExit`) burns its reserved id;
+- `seal_release()` verifies the complete build, writes a pending `sealed.json`
+  bound to the lease generation, and commits that generation's lease decision.
+  A release is promotable only after the `sealed` decision wins; sealing and
+  revocation compete for the same create-only decision object;
+- `promote_release(release_id, expected_revision=...)` appends an immutable
+  commit with create-only CAS and, on AWS S3/MinIO, updates the advisory
+  `current.json` cache with an ETag-conditional write. On OSS the cache is left
+  untouched and the commit log is authoritative;
 - `current_revision` reports the authoritative pointer revision, while
-  `staging_publication(id)` builds in a resumable staging tree;
+  `staging_publication(id)` builds in a resumable staging tree. Staging
+  dependency reads require the component to be recorded as complete in the
+  same staging manifest and do not fall back to the final release or a legacy
+  flat store;
 - station listings prefer the selected release's Zarr coordinate;
 - sealed releases are immutable; staging builds are resumable, while an
   interrupted final release id is burned and must be replaced.

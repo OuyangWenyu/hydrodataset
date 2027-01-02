@@ -45,7 +45,7 @@ You never construct a data path by hand. `open_dataset(dataset_id, source="local
 The core workflow is:
 1.  **Resolve**: `resolve_data_path` / `open_dataset` turns a dataset id into an absolute local path or an `s3://` URI, using the config in `~/hydro_setting.yml`.
 2.  **Standardize**: The `hydrodataset` reader (backed by `AquaFetch`) fetches raw data and exposes it through a consistent, unified interface across all datasets.
-3.  **Cache**: Locally, the first run processes data into `.nc` files (timeseries + attributes) in the cache directory. Cloud reads resolve pre-published immutable Zarr releases through an append-only commit log (cached in `current.json`; a dataset without a release can still generate a store). Publishers build, seal and promote releases in separate steps.
+3.  **Cache**: Locally, the first run processes data into `.nc` files (timeseries + attributes) in the cache directory. Cloud reads resolve pre-published immutable Zarr releases through an append-only commit log, with an advisory `current.json` cache on AWS S3/MinIO. Publishers build, seal and promote releases in separate steps; use an explicit `release` plus build/seal/promote for a cache that other processes can read.
 4.  **Access**: All subsequent requests read from the fast cache (NetCDF locally / Zarr on cloud), giving you analysis-ready data instantly.
 
 ## Installation
@@ -213,7 +213,7 @@ storage:
 **Cloud**
 
 - `resolve_data_path("camels_us", source="cloud")` returns an S3 URI such as `s3://hydrodataset/`.
-- Readers access raw data on OSS and read analysis-ready data from immutable release Zarr stores at `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` (selected by the highest commit under `commits/`, cached in `current.json`, or by `release=...`). The published bucket has 27 release roots: `camels_us` at `2026.12.3` and 26 other roots at `2026.12.0`; CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet. A dataset without a release pointer can still generate a legacy store on a normal non-pinned read, typically on a cloud VM (ECS) using the internal OSS endpoint for bandwidth.
+- Readers access raw data on OSS and read analysis-ready data from immutable release Zarr stores at `s3://<bucket>/[prefix/]zarr/<dataset>/releases/<release_id>/` (selected by the highest commit under `commits/`, with an advisory `current.json` cache on AWS S3/MinIO, or by `release=...`). The published bucket has 27 release roots: `camels_us` at `2027.01.0` (sealed and promoted at revision 1) and 26 other roots at `2026.12.0`; the older CAMELS-US `2026.12.x` releases remain readable as legacy unsealed releases. CAMELS-NZ daily (`camels_nz_d`) has no cloud cache yet. A dataset without a release pointer can still enter the cache-generation path on a normal non-pinned read, typically on a cloud VM (ECS) using the internal OSS endpoint; release-aware readers build a reserved release in the current process but do not seal or promote it automatically.
 
 **Recommended usage**: `open_dataset(dataset_id, source=...)` — one call to resolve and construct, `source` picks the backend per call. `resolve_data_path(dataset_id, source=...)` is for when you need the raw path or URI explicitly (e.g. to inspect or pass it on). Both share the same `source` semantics:
 
@@ -243,7 +243,7 @@ ts_cloud = ds_cloud.read_ts_xrdataset(
 ds_release = open_dataset(
     "camels_us",
     source="cloud",
-    release="2026.12.3",
+    release="2027.01.0",
     read_only=True,
 )
 ```
@@ -268,8 +268,9 @@ Notes:
   writes, and an explicit `release=...` is also a strict read even without
   `read_only=True`; missing release components raise `ReleaseNotReadyError`
   and never fall back to another version. In the published bucket all current
-  cloud caches are releases (`camels_us` `2026.12.3`, the other 26 published
-  roots `2026.12.0`); legacy flat stores were removed, and CAMELS-NZ daily
+  cloud caches are releases (`camels_us` `2027.01.0`, the other 26 published
+  roots `2026.12.0`); the older CAMELS-US `2026.12.x` releases are legacy and
+  unsealed. Legacy flat stores were removed, and CAMELS-NZ daily
   (`camels_nz_d`) has no cloud cache yet. The code still keeps a legacy flat
   fallback for repositories whose datasets have no `current.json`. See [Versioned and strictly read-only
   cloud reads](https://OuyangWenyu.github.io/hydrodataset/usage/#versioned-and-strictly-read-only-cloud-reads)
@@ -328,7 +329,7 @@ ds.read_ts_xrdataset(...)                     # Read timeseries
 
 Local first access processes and caches data; cloud data is read from pre-published releases:
 - **Local**: NetCDF files such as `{dataset}_timeseries.nc` / `{dataset}_attributes.nc` (some datasets add a version or time-step suffix)
-- **Cloud**: immutable releases under `[prefix/]zarr/<dataset>/releases/<release_id>/` selected with `release=...` or the highest commit (cached in `current.json`); legacy flat stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` exist only as a fallback for repositories without a release pointer.
+- **Cloud**: immutable releases under `[prefix/]zarr/<dataset>/releases/<release_id>/` selected with `release=...` or the highest commit (with an advisory `current.json` cache on AWS S3/MinIO; OSS leaves it untouched); legacy flat stores such as `{dataset}_timeseries.zarr` / `{dataset}_attributes.zarr` exist only as a fallback for repositories without a release pointer.
 - Configured via `~/hydro_setting.yml` (`storage.cache` locally, `storage.s3` for cloud)
 
 ### 🔄 Standardized Variable Names

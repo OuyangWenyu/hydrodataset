@@ -118,11 +118,19 @@
     release has one; legacy releases without a seal marker remain verifiable
     and readable.
 -   Sealing and revocation compete for one create-only lease decision. A seal
-    record becomes eligible for promotion when the seal decision wins.
-    `KeyboardInterrupt` and `SystemExit` during final component writes burn
-    the reserved id. Staging reads require a completed component in the same
-    staging manifest. The `current.json` cache uses conditional replacement
-    on AWS S3 and MinIO and is left unchanged on Alibaba Cloud OSS endpoints.
+    record becomes eligible for promotion when the seal decision wins; a
+    pending `sealed.json` without the matching decision is not promotable, and
+    lock decision objects must be retained for sealed releases.
+    `KeyboardInterrupt` and `SystemExit` during final component writes or
+    sealing burn the reserved id. Staging reads require a completed component
+    in the same staging manifest. The `current.json` cache uses
+    ETag-conditional replacement (`If-Match`/`If-None-Match`) on AWS S3 and
+    MinIO and is left unchanged on Alibaba Cloud OSS endpoints, where the
+    commit log is authoritative.
+-   CAMELS-US was rebuilt from the raw OSS inputs and published as sealed
+    release `2027.01.0` (commit revision 1). The earlier `2026.12.3` release
+    remains immutable and readable as a legacy unsealed release; strict
+    consumers such as HydroSystem should pin `2027.01.0`.
 -   Explicit `attributes_uri` / `timeseries_uri` reads now serve
     `read_object_ids()` without requiring a repository-level `current.json`.
     LamaH-CE station topology re-resolves its target after lazy publication
