@@ -1,0 +1,3763 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://OuyangWenyu.github.io/hydrodataset/usage/">
+      
+      
+        <link rel="prev" href="../installation/">
+      
+      
+        <link rel="next" href="../cli/">
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.6.22">
+    
+    
+      
+        <title>Usage - hydrodataset</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.84d31ad4.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.06af60db.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="preference" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#usage-guide" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="hydrodataset" class="md-header__button md-logo" aria-label="hydrodataset" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            hydrodataset
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Usage
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/OuyangWenyu/hydrodataset" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="hydrodataset" class="md-nav__button md-logo" aria-label="hydrodataset" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    hydrodataset
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/OuyangWenyu/hydrodataset" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Home
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Installation
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    Usage
+    
+  </span>
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    Usage
+    
+  </span>
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#basic-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      Basic Setup
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Basic Setup">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#configuration-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      Configuration File
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import-and-initialize" class="md-nav__link">
+    <span class="md-ellipsis">
+      Import and Initialize
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#local-vs-cloud-data-access" class="md-nav__link">
+    <span class="md-ellipsis">
+      Local vs Cloud Data Access
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Local vs Cloud Data Access">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#versioned-and-strictly-read-only-cloud-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      Versioned and strictly read-only cloud reads
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Versioned and strictly read-only cloud reads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#binding-an-isolated-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      Binding an isolated repository
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#explicit-attributestimeseries-locations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Explicit attributes/timeseries locations
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#error-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      Error types
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#resumable-staging-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      Resumable staging builds
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#full-zarr-object-tree-checksums" class="md-nav__link">
+    <span class="md-ellipsis">
+      Full Zarr object-tree checksums
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#build-locks-and-pointer-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      Build locks and pointer commits
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#release-aware-cloud-zarr-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      Release-aware cloud Zarr layout
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Release-aware cloud Zarr layout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selected-dataset-versions-and-time-scales" class="md-nav__link">
+    <span class="md-ellipsis">
+      Selected dataset versions and time scales
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#after-upgrading-from-an-older-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      After upgrading from an older release
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exploring-available-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Exploring Available Data
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Exploring Available Data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-available-features" class="md-nav__link">
+    <span class="md-ellipsis">
+      Check Available Features
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get-basinstation-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      Get Basin/Station IDs
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Reading Data
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading Data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-static-attributes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Read Static Attributes
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#read-timeseries-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Read Timeseries Data
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#advanced-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      Advanced Usage
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Advanced Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#using-multiple-data-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      Using Multiple Data Sources
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-all-basins" class="md-nav__link">
+    <span class="md-ellipsis">
+      Reading All Basins
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selective-basin-filtering" class="md-nav__link">
+    <span class="md-ellipsis">
+      Selective Basin Filtering
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-with-xarray-datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      Working with xarray Datasets
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Working with xarray Datasets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#basic-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Basic Operations
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#computations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Computations
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integration-with-deep-learning" class="md-nav__link">
+    <span class="md-ellipsis">
+      Integration with Deep Learning
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Integration with Deep Learning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#converting-to-numpypytorch" class="md-nav__link">
+    <span class="md-ellipsis">
+      Converting to NumPy/PyTorch
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#creating-trainingtest-splits" class="md-nav__link">
+    <span class="md-ellipsis">
+      Creating Training/Test Splits
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-across-multiple-datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      Working Across Multiple Datasets
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cache-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cache Management
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cache Management">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#understanding-the-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      Understanding the Cache
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cloud-zarr-caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cloud Zarr Caches
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cloud Zarr Caches">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cache__to_zarr-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      The cache_*_to_zarr methods
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cloud-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cloud configuration
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#regenerating-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      Regenerating Cache
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#best-practices" class="md-nav__link">
+    <span class="md-ellipsis">
+      Best Practices
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Best Practices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-start-small-scale-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      1. Start Small, Scale Up
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-check-data-availability" class="md-nav__link">
+    <span class="md-ellipsis">
+      2. Check Data Availability
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-handle-missing-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      3. Handle Missing Data
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      Next Steps
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CLI
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Contributing
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    FAQ
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Changelog
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/OuyangWenyu/hydrodataset/issues" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Report Issues
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    API Reference
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            API Reference
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/hydrodataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Overview
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_2" id="__nav_9_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    Core Modules
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_2">
+            <span class="md-nav__icon md-icon"></span>
+            Core Modules
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/hydro_dataset/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Base Classes
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/standard_variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Standard Variables
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_3" id="__nav_9_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    CAMELS Series
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_3">
+            <span class="md-nav__icon md-icon"></span>
+            CAMELS Series
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_aus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-AUS
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_br/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-BR
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_ch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-CH
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_cl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-CL
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_col/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-COL
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_de/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-DE
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_dk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-DK
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_fi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-FI
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_fr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-FR
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_gb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-GB
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_ind/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-IND
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_lux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-LUX
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_nz/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-NZ
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_pe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-PE
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_se/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-SE
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camels_us/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELS-US
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_4" id="__nav_9_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    CAMELSH Series
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_4">
+            <span class="md-nav__icon md-icon"></span>
+            CAMELSH Series
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camelsh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELSH
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/camelsh_kr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    CAMELSH-KR
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_5" id="__nav_9_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    Caravan Series
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_5">
+            <span class="md-nav__icon md-icon"></span>
+            Caravan Series
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/caravan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Caravan
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/caravan_dk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    Caravan-DK
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/grdc_caravan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    GRDC-Caravan
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_6" id="__nav_9_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    LamaH Series
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_6">
+            <span class="md-nav__icon md-icon"></span>
+            LamaH Series
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/lamah_ce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    LamaH-CE
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/lamah_ice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    LamaH-ICE
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_9_7" id="__nav_9_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    Other Datasets
+    
+  </span>
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9_7">
+            <span class="md-nav__icon md-icon"></span>
+            Other Datasets
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/bull/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    BULL
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/estreams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    E-STREAMS
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/hysets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    HYSETS
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/simbi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    SIMBI
+    
+  </span>
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#basic-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      Basic Setup
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Basic Setup">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#configuration-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      Configuration File
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import-and-initialize" class="md-nav__link">
+    <span class="md-ellipsis">
+      Import and Initialize
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#local-vs-cloud-data-access" class="md-nav__link">
+    <span class="md-ellipsis">
+      Local vs Cloud Data Access
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Local vs Cloud Data Access">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#versioned-and-strictly-read-only-cloud-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      Versioned and strictly read-only cloud reads
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Versioned and strictly read-only cloud reads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#binding-an-isolated-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      Binding an isolated repository
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#explicit-attributestimeseries-locations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Explicit attributes/timeseries locations
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#error-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      Error types
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#resumable-staging-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      Resumable staging builds
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#full-zarr-object-tree-checksums" class="md-nav__link">
+    <span class="md-ellipsis">
+      Full Zarr object-tree checksums
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#build-locks-and-pointer-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      Build locks and pointer commits
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#release-aware-cloud-zarr-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      Release-aware cloud Zarr layout
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Release-aware cloud Zarr layout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selected-dataset-versions-and-time-scales" class="md-nav__link">
+    <span class="md-ellipsis">
+      Selected dataset versions and time scales
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#after-upgrading-from-an-older-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      After upgrading from an older release
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exploring-available-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Exploring Available Data
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Exploring Available Data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-available-features" class="md-nav__link">
+    <span class="md-ellipsis">
+      Check Available Features
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get-basinstation-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      Get Basin/Station IDs
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Reading Data
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading Data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-static-attributes" class="md-nav__link">
+    <span class="md-ellipsis">
+      Read Static Attributes
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#read-timeseries-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      Read Timeseries Data
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#advanced-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      Advanced Usage
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Advanced Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#using-multiple-data-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      Using Multiple Data Sources
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-all-basins" class="md-nav__link">
+    <span class="md-ellipsis">
+      Reading All Basins
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selective-basin-filtering" class="md-nav__link">
+    <span class="md-ellipsis">
+      Selective Basin Filtering
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-with-xarray-datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      Working with xarray Datasets
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Working with xarray Datasets">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#basic-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Basic Operations
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#computations" class="md-nav__link">
+    <span class="md-ellipsis">
+      Computations
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#integration-with-deep-learning" class="md-nav__link">
+    <span class="md-ellipsis">
+      Integration with Deep Learning
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Integration with Deep Learning">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#converting-to-numpypytorch" class="md-nav__link">
+    <span class="md-ellipsis">
+      Converting to NumPy/PyTorch
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#creating-trainingtest-splits" class="md-nav__link">
+    <span class="md-ellipsis">
+      Creating Training/Test Splits
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#working-across-multiple-datasets" class="md-nav__link">
+    <span class="md-ellipsis">
+      Working Across Multiple Datasets
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cache-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cache Management
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cache Management">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#understanding-the-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      Understanding the Cache
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cloud-zarr-caches" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cloud Zarr Caches
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cloud Zarr Caches">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cache__to_zarr-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      The cache_*_to_zarr methods
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cloud-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      Cloud configuration
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#regenerating-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      Regenerating Cache
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#best-practices" class="md-nav__link">
+    <span class="md-ellipsis">
+      Best Practices
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Best Practices">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-start-small-scale-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      1. Start Small, Scale Up
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-check-data-availability" class="md-nav__link">
+    <span class="md-ellipsis">
+      2. Check Data Availability
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-handle-missing-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      3. Handle Missing Data
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      Next Steps
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              <article class="md-content__inner md-typeset">
+                
+
+
+
+                  
+
+
+  
+  
+
+
+<h1 id="usage-guide">Usage Guide<a class="headerlink" href="#usage-guide" title="Permanent link">&para;</a></h1>
+<p>This guide provides comprehensive examples for using hydrodataset in your projects.</p>
+<h2 id="basic-setup">Basic Setup<a class="headerlink" href="#basic-setup" title="Permanent link">&para;</a></h2>
+<h3 id="configuration-file">Configuration File<a class="headerlink" href="#configuration-file" title="Permanent link">&para;</a></h3>
+<p>First, ensure you have a <code>hydro_setting.yml</code> file in your home directory:</p>
+<p><strong>Windows</strong>: <code>C:\Users\YourUsername\hydro_setting.yml</code>
+<strong>Linux/Mac</strong>: <code>~/hydro_setting.yml</code></p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nt">storage</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">local</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">root</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">D:/data/hydrodatasets</span><span class="w">   </span><span class="c1"># root directory that contains all dataset folders</span>
+<span class="w">  </span><span class="nt">cache</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cache</span><span class="w">                    </span><span class="c1"># relative to local.root, or an absolute path</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="import-and-initialize">Import and Initialize<a class="headerlink" href="#import-and-initialize" title="Permanent link">&para;</a></h3>
+<p>Use <code>resolve_data_path</code> to turn a dataset identifier into an absolute path, then
+pass that path to the dataset class:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_data_path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset.camels_us</span><span class="w"> </span><span class="kn">import</span> <span class="n">CamelsUs</span>
+
+<span class="c1"># Resolve the path from your hydro_setting.yml</span>
+<span class="n">data_path</span> <span class="o">=</span> <span class="n">resolve_data_path</span><span class="p">(</span><span class="s2">&quot;camels_us&quot;</span><span class="p">)</span>
+
+<span class="c1"># Initialize the dataset</span>
+<span class="n">ds</span> <span class="o">=</span> <span class="n">CamelsUs</span><span class="p">(</span><span class="n">data_path</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p><code>resolve_data_path</code> reads <code>storage.local.root</code> from <code>~/hydro_setting.yml</code> and
+appends the dataset's registered sub-path automatically.  No need to construct
+paths by hand.</p>
+<h2 id="local-vs-cloud-data-access">Local vs Cloud Data Access<a class="headerlink" href="#local-vs-cloud-data-access" title="Permanent link">&para;</a></h2>
+<p>hydrodataset can read the same datasets from local disk or from cloud object storage (S3-compatible, e.g. Alibaba Cloud OSS). The backend is selected per call with <code>source="local" | "cloud"</code>; when omitted, <code>storage.default_source</code> in <code>~/hydro_setting.yml</code> is used (default: <code>local</code>).</p>
+<p>Both backends share one configuration file, <code>~/hydro_setting.yml</code>:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nt">storage</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">default_source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">local</span><span class="w">         </span><span class="c1"># local | cloud — used when `source` is omitted</span>
+<span class="w">  </span><span class="nt">local</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">root</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">D:/data/hydrodatasets</span><span class="w"> </span><span class="c1"># absolute local path; must exist</span>
+<span class="w">  </span><span class="nt">cache</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">data/cache</span><span class="w">             </span><span class="c1"># optional; relative paths resolve against local.root</span>
+<span class="w">  </span><span class="nt">s3</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">bucket</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hydrodataset</span><span class="w">        </span><span class="c1"># required for cloud access</span>
+<span class="w">    </span><span class="nt">prefix</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;&quot;</span><span class="w">                  </span><span class="c1"># optional prefix inside the bucket</span>
+<span class="w">    </span><span class="nt">endpoint_url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://oss-cn-beijing.aliyuncs.com</span>
+<span class="w">    </span><span class="nt">access_key_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">&lt;your-access-key&gt;</span>
+<span class="w">    </span><span class="nt">secret_access_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">&lt;your-secret-key&gt;</span>
+</code></pre></div></td></tr></table></div>
+<p><strong>Local</strong></p>
+<ul>
+<li><code>resolve_data_path("camels_us", source="local")</code> returns an absolute local path under <code>storage.local.root</code>.</li>
+<li>Readers cache analysis-ready data as NetCDF files (<code>{dataset}_timeseries.nc</code>, <code>{dataset}_attributes.nc</code>) in the cache directory; missing caches are generated automatically on first read.</li>
+</ul>
+<p><strong>Cloud</strong></p>
+<ul>
+<li><code>resolve_data_path("camels_us", source="cloud")</code> returns an S3 URI such as <code>s3://hydrodataset/</code>.</li>
+<li>All cloud Zarr readers are release-aware and publish immutable releases under <code>s3://&lt;bucket&gt;/[prefix/]zarr/&lt;dataset&gt;/releases/&lt;release_id&gt;/</code> with <code>attributes.zarr</code>, <code>timeseries.zarr</code>, <code>manifest.json</code> and <code>basins.json</code>, plus an authoritative commit log under <code>commits/</code> and an advisory <code>current.json</code> cache (maintained on AWS S3/MinIO; left untouched on Alibaba Cloud OSS). Releases are built, sealed through a lease decision (<code>sealed.json</code> plus <code>decision.json</code>) and promoted in separate steps. LamaH-CE additionally stores its auxiliary stream topology as <code>stations.zarr</code>.</li>
+<li>Releases are selected through the highest commit under <code>commits/</code> or an explicit <code>release=...</code>. In the published bucket all 27 release roots are populated (<code>camels_us</code> at <code>2027.01.0</code>, sealed and promoted at revision 1; the other 26 roots at <code>2026.12.0</code>) and legacy flat stores were removed; the older CAMELS-US <code>2026.12.x</code> releases remain readable as legacy unsealed releases. CAMELS-NZ daily (<code>camels_nz_d</code>) has no cloud cache yet (only hourly <code>camels_nz_h</code> is published). The code retains a legacy flat fallback for repositories whose datasets have no commits or <code>current.json</code>.</li>
+<li>For an unpublished dataset, an existing legacy flat store remains readable. If no store exists, a normal non-pinned read enters the cache-generation path; for release-aware readers that path builds a reserved release under the default id in the same process but does not seal or promote it. Use an explicit <code>release</code> plus build/seal/promote (or staging) for a release that other processes can read. Once a release pointer exists, a missing release component raises <code>ReleaseNotReadyError</code>. A <code>read_only=True</code> instance never generates, deletes or overwrites anything.</li>
+</ul>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">resolve_data_path</span><span class="p">,</span> <span class="n">open_dataset</span>
+
+<span class="c1"># Local</span>
+<span class="n">local_uri</span> <span class="o">=</span> <span class="n">resolve_data_path</span><span class="p">(</span><span class="s2">&quot;camels_us&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;local&quot;</span><span class="p">)</span>
+<span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_us&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;local&quot;</span><span class="p">)</span>
+
+<span class="c1"># Cloud</span>
+<span class="n">cloud_uri</span> <span class="o">=</span> <span class="n">resolve_data_path</span><span class="p">(</span><span class="s2">&quot;camels_us&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">)</span>
+<span class="n">ds_cloud</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_us&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">)</span>
+<span class="n">ts_cloud</span> <span class="o">=</span> <span class="n">ds_cloud</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;01013500&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1995-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="versioned-and-strictly-read-only-cloud-reads">Versioned and strictly read-only cloud reads<a class="headerlink" href="#versioned-and-strictly-read-only-cloud-reads" title="Permanent link">&para;</a></h3>
+<p>Every cloud Zarr wrapper (<code>CamelsUs</code>, <code>CamelsFi</code>, <code>CamelsFr</code>, <code>Hysets</code>,
+<code>Camelsh</code>, <code>Caravan</code>, <code>Estreams</code>, <code>LamahCe</code>, and the other datasets listed
+under <a href="../#supported-datasets">Supported Datasets</a>) supports the release layout
+agreed in issue #34. A release is identified by an immutable, human-readable
+<code>release_id</code> (for example <code>2027.01.0</code>); software and dataset provenance live
+in <code>manifest.json</code>:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span>
+<span class="normal">18</span>
+<span class="normal">19</span>
+<span class="normal">20</span>
+<span class="normal">21</span>
+<span class="normal">22</span>
+<span class="normal">23</span>
+<span class="normal">24</span>
+<span class="normal">25</span>
+<span class="normal">26</span></pre></div></td><td class="code"><div><pre><span></span><code>s3://&lt;bucket&gt;/[prefix/]zarr/&lt;dataset&gt;/
+├── current.json                   # advisory cache: {&quot;release_id&quot;, &quot;revision&quot;} (AWS/MinIO only)
+├── commits/
+│   └── 00000000000000000001.json  # authoritative, append-only pointer revisions
+├── staging/
+│   └── &lt;staging_id&gt;/               # resumable build area
+│       ├── manifest.json
+│       ├── basins.json
+│       ├── attributes.zarr
+│       ├── timeseries.zarr
+│       └── stations.zarr           # optional (LamaH-CE)
+├── releases/
+│   └── &lt;release_id&gt;/
+│       ├── reserved.json           # create-only id reservation
+│       ├── sealed.json             # seal record finalized by the lease decision
+│       ├── manifest.json
+│       ├── basins.json
+│       ├── attributes.zarr
+│       ├── timeseries.zarr
+│       └── stations.zarr           # optional (LamaH-CE)
+└── locks/
+    ├── releases/&lt;release_id&gt;/
+    │   ├── 00000000000000000001.json            # lease
+    │   ├── 00000000000000000001.decision.json   # released/revoked/sealed outcome
+    │   └── ...
+    └── staging/&lt;staging_id&gt;/...
+</code></pre></div></td></tr></table></div>
+<p>The published bucket currently has 27 release roots: <code>camels_us</code> at
+<code>2027.01.0</code>, and the other 26 published roots at <code>2026.12.0</code>. The older
+CAMELS-US <code>2026.12.0</code>–<code>2026.12.3</code> releases predate sealed markers and commit
+logs and remain readable only as legacy unsealed releases; HydroSystem's
+strict release verifier requires the sealed <code>2027.01.0</code> release. CAMELS-NZ daily
+(<code>camels_nz_d</code>) has no cloud cache yet; only hourly <code>camels_nz_h</code> is published.</p>
+<p>The highest-numbered commit under <code>commits/</code> is authoritative. On AWS S3 and
+MinIO, promotion updates the advisory <code>current.json</code> cache with a conditional
+write so an older revision cannot replace a newer cached revision. For Alibaba
+Cloud OSS endpoints the publisher leaves <code>current.json</code> untouched, so clients
+that only read <code>current.json</code> must use the commit log on OSS. Repositories
+created before the commit log existed only have <code>current.json</code> (without a
+<code>revision</code> field); they remain readable and are treated as revision <code>0</code>.
+Production and reproducible runs should pin the release:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">open_dataset</span>
+
+<span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span>
+    <span class="s2">&quot;camels_us&quot;</span><span class="p">,</span>
+    <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span>
+    <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2027.01.0&quot;</span><span class="p">,</span>
+    <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">ids</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_object_ids</span><span class="p">()</span>          <span class="c1"># read from the release Zarr coordinate</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">release_id</span><span class="p">,</span> <span class="n">ds</span><span class="o">.</span><span class="n">manifest</span><span class="p">)</span>   <span class="c1"># resolved version and provenance</span>
+<span class="n">area</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_attr_xrdataset</span><span class="p">(</span><span class="n">gage_id_lst</span><span class="o">=</span><span class="n">ids</span><span class="p">[:</span><span class="mi">5</span><span class="p">],</span> <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;area&quot;</span><span class="p">])</span>
+<span class="n">ts</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">ids</span><span class="p">[:</span><span class="mi">5</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1995-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">],</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p>With <code>read_only=True</code> or an explicit <code>release</code>, missing Zarr groups raise
+<code>ReleaseNotReadyError</code>; the reader never falls back to another release, never
+downloads raw data and never creates/deletes objects. Station ids are read
+from the release's <code>basin</code> coordinate, so no raw-directory permission is
+needed.</p>
+<h4 id="binding-an-isolated-repository">Binding an isolated repository<a class="headerlink" href="#binding-an-isolated-repository" title="Permanent link">&para;</a></h4>
+<p>For release-aware readers, the instance <code>uri</code> itself binds the bucket and
+prefix used by the release layout. Pass <code>uri=...</code> to <code>open_dataset</code> (or
+construct a reader directly) to avoid the global <code>storage.s3</code> location:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span>
+    <span class="s2">&quot;camels_us&quot;</span><span class="p">,</span>
+    <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span>
+    <span class="n">uri</span><span class="o">=</span><span class="s2">&quot;s3://my-bucket/team-a/exp-1&quot;</span><span class="p">,</span>
+    <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2027.01.0&quot;</span><span class="p">,</span>
+    <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">storage_options</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">&quot;endpoint_url&quot;</span><span class="p">:</span> <span class="s2">&quot;https://oss-cn-beijing.aliyuncs.com&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;access_key_id&quot;</span><span class="p">:</span> <span class="s2">&quot;&lt;read-only-key&gt;&quot;</span><span class="p">,</span>
+        <span class="s2">&quot;secret_access_key&quot;</span><span class="p">:</span> <span class="s2">&quot;&lt;read-only-secret&gt;&quot;</span><span class="p">,</span>
+    <span class="p">},</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p>The resulting release path is
+<code>s3://my-bucket/team-a/exp-1/zarr/camels_us/releases/2027.01.0/</code>. Explicit
+<code>storage_options["bucket"]</code> / <code>storage_options["prefix"]</code> override the URI
+binding; otherwise URI &gt; global <code>storage.s3</code> configuration. A bound reader
+never falls back to the global bucket or another release.</p>
+<h4 id="explicit-attributestimeseries-locations">Explicit attributes/timeseries locations<a class="headerlink" href="#explicit-attributestimeseries-locations" title="Permanent link">&para;</a></h4>
+<p>If attributes and timeseries already live in caller-managed stores, pass both
+locations explicitly. They can be S3 URIs or bound store objects understood by
+<code>xarray.open_zarr</code>:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span>
+    <span class="s2">&quot;camels_us&quot;</span><span class="p">,</span>
+    <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span>
+    <span class="n">attributes_uri</span><span class="o">=</span><span class="s2">&quot;s3://my-bucket/releases/2027.01.0/attributes.zarr&quot;</span><span class="p">,</span>
+    <span class="n">timeseries_uri</span><span class="o">=</span><span class="s2">&quot;s3://my-bucket/releases/2027.01.0/timeseries.zarr&quot;</span><span class="p">,</span>
+    <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p>Both arguments must be supplied together. Explicit component locations are
+always read-only and never fall back to the release layout, the default
+bucket, or a generated cache. They cannot be combined with <code>release=...</code>
+because the release id would otherwise describe a different root; in this
+mode <code>release_id</code> and <code>manifest</code> are <code>None</code>.</p>
+<h4 id="error-types">Error types<a class="headerlink" href="#error-types" title="Permanent link">&para;</a></h4>
+<p>Read APIs distinguish the following failure modes:</p>
+<table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Exception</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Station is absent from attributes/timeseries</td>
+<td><code>StationNotFoundError</code></td>
+</tr>
+<tr>
+<td>Variable or source is unknown/absent</td>
+<td><code>VariableNotFoundError</code></td>
+</tr>
+<tr>
+<td>Local ACL or S3 access denied</td>
+<td><code>DatasetPermissionError</code></td>
+</tr>
+<tr>
+<td>No current release commit/pointer in strict/read-only mode</td>
+<td><code>ReleaseNotFoundError</code> (subclass of <code>DatasetNotReadyError</code>)</td>
+</tr>
+<tr>
+<td>Selected release exists but a component is missing/not ready</td>
+<td><code>ReleaseNotReadyError</code> (subclass of <code>DatasetNotReadyError</code>)</td>
+</tr>
+<tr>
+<td>Release manifest/tree/seal checksum mismatch</td>
+<td><code>ReleaseIntegrityError</code></td>
+</tr>
+<tr>
+<td>A concurrent publication advanced the pointer revision</td>
+<td><code>ReleaseConflictError</code></td>
+</tr>
+<tr>
+<td>A build lock is held, stale or lost</td>
+<td><code>ReleaseLockError</code></td>
+</tr>
+<tr>
+<td>Other missing/not-ready caches</td>
+<td><code>DatasetNotReadyError</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>StationNotFoundError</code> and <code>VariableNotFoundError</code> also derive from
+<code>ValueError</code>; <code>DatasetPermissionError</code> derives from <code>PermissionError</code>; all
+derive from <code>HydroDatasetError</code>. Missing stations are an error by default
+instead of being silently skipped.</p>
+<p>To publish a new release explicitly, use a writable instance with an explicit
+<code>release</code> value. Publication has three separate steps:</p>
+<ol>
+<li><strong>Build</strong> — <code>cache_*_to_zarr()</code> writes components into the final release
+   directory (or into a staging directory). It records only component
+   metadata and checksums; it never writes <code>current.json</code>. Before the first
+   final-directory write the release id is reserved atomically. Final release
+   components are write-once, and an interrupted final build permanently burns
+   that id; this includes <code>KeyboardInterrupt</code> and <code>SystemExit</code> after the
+   reservation. Use a new release id, or build in staging, to retry.</li>
+<li><strong>Seal</strong> — <code>seal_release()</code> verifies the complete manifest, component
+   checksums/sidecars and <code>basins.json</code>, writes a pending <code>sealed.json</code> bound
+   to the lease generation/token, and commits the generation's decision.
+   Sealing and revocation compete to create that single decision object: if
+   revocation wins, the final id is burned and the pending seal is not
+   promotable; if sealing wins, a later revocation cannot replace the
+   decision. A release becomes eligible for promotion only once the seal
+   decision exists, even if the original publisher exits before receiving its
+   response.</li>
+<li><strong>Promote</strong> — <code>promote_release()</code> appends an immutable commit object with a
+   create-only conditional PUT on <code>commits/</code>. The commit sequence is the
+   authoritative current pointer. On AWS S3/MinIO it also advances
+   <code>current.json</code> with an ETag-conditional write; on OSS <code>current.json</code> is left
+   untouched and consumers must read the commit log.</li>
+</ol>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_fr&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+<span class="n">expected</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">current_revision</span>
+<span class="k">with</span> <span class="n">ds</span><span class="o">.</span><span class="n">publish_lock</span><span class="p">():</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_timeseries_to_zarr</span><span class="p">()</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">seal_release</span><span class="p">()</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">promote_release</span><span class="p">(</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">,</span> <span class="n">expected_revision</span><span class="o">=</span><span class="n">expected</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p>Sealing does not change the current release. The current pointer moves only
+when <code>promote_release()</code> succeeds. Callers must pass the revision they
+observed (<code>expected_revision=ds.current_revision</code>). If another publisher
+advanced the pointer first, promotion raises <code>ReleaseConflictError</code> and leaves
+the newer pointer intact. If the target is already current — including after a
+lost response where the commit succeeded — promotion returns an idempotent
+success with <code>already_current=True</code>. A retry after a failed <code>current.json</code>
+cache write also succeeds because the commit is authoritative.</p>
+<p><code>sealed.json</code> alone is not proof of a sealed release: it is a pending seal
+record. <code>read_sealed_marker()</code> and <code>promote_release()</code> accept it only when the
+matching generation decision has outcome <code>sealed</code>. The decision objects under
+<code>locks/</code> are therefore part of the seal record and must be retained for as long
+as the release may be promoted.</p>
+<h3 id="resumable-staging-builds">Resumable staging builds<a class="headerlink" href="#resumable-staging-builds" title="Permanent link">&para;</a></h3>
+<p>Use a staging id when a build may be interrupted and resumed:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_fr&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">ds</span><span class="o">.</span><span class="n">staging_publication</span><span class="p">(</span><span class="s2">&quot;build-2026-12-01&quot;</span><span class="p">):</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_timeseries_to_zarr</span><span class="p">()</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+
+<span class="c1"># A later process may resume the same staging id. Re-entering a staging</span>
+<span class="c1"># component writer invalidates that staging component&#39;s old completion record</span>
+<span class="c1"># before overwriting its store.</span>
+<span class="n">resumed</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_fr&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">resumed</span><span class="o">.</span><span class="n">staging_publication</span><span class="p">(</span><span class="s2">&quot;build-2026-12-01&quot;</span><span class="p">):</span>
+    <span class="n">resumed</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+
+<span class="n">sealed</span> <span class="o">=</span> <span class="n">resumed</span><span class="o">.</span><span class="n">seal_release</span><span class="p">(</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">,</span> <span class="n">staging_id</span><span class="o">=</span><span class="s2">&quot;build-2026-12-01&quot;</span><span class="p">)</span>
+<span class="n">resumed</span><span class="o">.</span><span class="n">promote_release</span><span class="p">(</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">,</span> <span class="n">expected_revision</span><span class="o">=</span><span class="n">resumed</span><span class="o">.</span><span class="n">current_revision</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<p>Staging writers read dependencies from completed components recorded in the same
+staging manifest. An interrupted component must finish before a dependent writer
+can read it; a staging Zarr directory without a manifest completion record
+raises <code>ReleaseNotReadyError</code> and is never read from the final release or a
+legacy flat store. Staging builds never move <code>current.json</code>. Sealing copies the verified staging
+tree into a freshly reserved final directory (server-side copy on object
+stores), verifies the final tree and commits the seal decision. If the intended
+final id was already burned, open a new instance with a fresh release id and
+seal the same staging id; the copied manifest is rewritten to the new final
+id before verification. A failed final seal burns only that final id; the
+staging tree remains intact.</p>
+<p>An explicit <code>release</code> makes reads strict; the explicit <code>cache_*_to_zarr()</code>
+call remains the writer action, runs only on a writable instance and is
+rejected for a sealed release or an already-recorded final component.</p>
+<p>Some attribute builders derive <code>p_mean</code> from the precipitation timeseries;
+<code>GrdcCaravan</code>'s timeseries writer reads attributes. While a new release is
+being built, those cross-component reads resolve against the build target:
+staging builds read the same staging directory and do not fall back to the
+final release or a legacy flat store. Direct final builds may fall back to a
+legacy flat store only if one still exists. The published bucket no longer has
+flat stores, so publish in the safe order: <code>cache_timeseries_to_zarr()</code> before
+<code>cache_attributes_to_zarr()</code>; for <code>LamahCe</code> publish <code>cache_stations_to_zarr()</code>
+first, and for <code>GrdcCaravan</code> publish <code>cache_attributes_to_zarr()</code> first.</p>
+<p><code>manifest.json</code> records <code>dataset</code>, <code>release_id</code>, <code>upstream_version</code>,
+<code>schema_version</code>, <code>hydrodataset_version</code>, <code>aqua_fetch_version</code>, <code>git_commit</code>,
+<code>git_dirty</code>, <code>git_source</code>, <code>created_at</code>, <code>attributes</code>, <code>timeseries</code>, <code>stations</code>,
+<code>basin_index</code>, <code>basin_count</code>, <code>variables</code>, <code>time_axis</code> and <code>checksum</code>.
+<code>variables</code> lists each stored variable's dtype, dimensions, units,
+standard names and source entries, plus missing-value count/fraction and the
+actual Zarr fill value; <code>time_axis</code> records start/end, length and step;
+<code>checksum</code> contains the SHA-256 of <code>basins.json</code> and a <code>components</code> block
+with each Zarr store's full object-tree checksum and sidecar metadata.
+<code>basins.json</code> is the station index. A component pointer (<code>attributes</code>,
+<code>timeseries</code>, <code>stations</code>) is written only after that component's writer
+finished and its metadata callback ran; an interrupted writer that left only
+<code>.zgroup</code> is never sealed or promoted, and <code>verify_release()</code> rejects
+incomplete releases. Final component stores are write-once; only staging
+components may be rewritten. If no current release exists and <code>release</code> is
+omitted, the first publication uses the current UTC month as <code>YYYY.MM.0</code>
+(override with <code>HYDRODATASET_RELEASE_ID</code>); republishing once a current release
+exists requires passing an explicit release id.</p>
+<p>When publishing from a source archive without <code>.git</code>, set
+<code>HYDRODATASET_GIT_COMMIT</code> (and optionally <code>HYDRODATASET_GIT_DIRTY=0|1</code>) before
+writing the release, or provide a packaged <code>_build_info.json</code> /
+<code>HYDRODATASET_BUILD_INFO</code> file, so the manifest records the actual revision
+instead of <code>null</code>.</p>
+<h3 id="full-zarr-object-tree-checksums">Full Zarr object-tree checksums<a class="headerlink" href="#full-zarr-object-tree-checksums" title="Permanent link">&para;</a></h3>
+<p>Publishing a release computes a deterministic <code>sha256-tree-v1</code> digest over
+<strong>every stored object</strong> in <code>attributes.zarr</code> and <code>timeseries.zarr</code> (metadata
+and data chunks). Per-object <code>{path, size, sha256}</code> entries are written to
+<code>checksums.attributes.json</code> / <code>checksums.timeseries.json</code>; <code>manifest.json</code>
+records each component's tree digest, object count, total size, sidecar file
+name and sidecar SHA-256:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nt">&quot;checksum&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nt">&quot;algorithm&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;sha256&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;basins&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&lt;sha256 of basins.json&gt;&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;components&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">&quot;attributes&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">&quot;algorithm&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;sha256-tree-v1&quot;</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">&quot;value&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;sha256:&lt;tree digest&gt;&quot;</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">&quot;object_count&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">183</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">&quot;size_bytes&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">123456</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">&quot;checksums_file&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;checksums.attributes.json&quot;</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">&quot;checksums_sha256&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;sha256:&lt;sha256 of sidecar&gt;&quot;</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">&quot;timeseries&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;...&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;...&quot;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<p>Verify a release explicitly (this recomputes the full tree and can be slow):</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span>
+    <span class="s2">&quot;camels_us&quot;</span><span class="p">,</span>
+    <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span>
+    <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2027.01.0&quot;</span><span class="p">,</span>
+    <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">report</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">verify_release</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">report</span><span class="p">[</span><span class="s2">&quot;verified&quot;</span><span class="p">],</span> <span class="n">report</span><span class="p">[</span><span class="s2">&quot;components&quot;</span><span class="p">])</span>
+</code></pre></div></td></tr></table></div>
+<p>The verifier checks both stores, their sidecars, <code>basins.json</code>, and the
+manifest fields. When a seal marker is present, its matching lease decision is
+validated as well; a pending <code>sealed.json</code> without the winning decision is
+reported as not sealed. Any mismatch raises <code>ReleaseIntegrityError</code>. Manifests
+published before tree checksums were introduced do not contain the
+<code>checksum.components</code> block and cannot be verified with this method; publish a
+new release to get full verification metadata.</p>
+<h3 id="build-locks-and-pointer-commits">Build locks and pointer commits<a class="headerlink" href="#build-locks-and-pointer-commits" title="Permanent link">&para;</a></h3>
+<p>Build locks live outside the release and staging trees:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span></pre></div></td><td class="code"><div><pre><span></span><code>zarr/&lt;dataset&gt;/locks/releases/&lt;release_id&gt;/00000000000000000001.json
+zarr/&lt;dataset&gt;/locks/releases/&lt;release_id&gt;/00000000000000000001.decision.json
+zarr/&lt;dataset&gt;/locks/releases/&lt;release_id&gt;/00000000000000000001.released.json
+zarr/&lt;dataset&gt;/locks/releases/&lt;release_id&gt;/00000000000000000001.revoked.json
+zarr/&lt;dataset&gt;/locks/staging/&lt;staging_id&gt;/...
+</code></pre></div></td></tr></table></div>
+<p>Each acquisition creates an immutable generation lease with an atomic
+conditional PUT (AWS S3/MinIO <code>If-None-Match: *</code>, Alibaba Cloud OSS
+<code>x-oss-forbid-overwrite: true</code>), so two publishers cannot hold the same build
+lock at the same time. Sealing, release and revocation compete for one
+create-only <code>.decision.json</code> object per generation. The winning decision ends
+that lease. Release and revocation also record <code>.released</code> and <code>.revoked</code>
+markers for diagnostics; sealing records the winning outcome in the decision and
+uses the pending <code>sealed.json</code> plus that decision as the release seal.</p>
+<p><code>cache_attributes_to_zarr()</code> and <code>cache_timeseries_to_zarr()</code> acquire the lock
+automatically. To keep a multi-step publication under one lock, wrap the whole
+build and seal:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_fr&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">ds</span><span class="o">.</span><span class="n">publish_lock</span><span class="p">(</span><span class="n">ttl_seconds</span><span class="o">=</span><span class="mi">3600</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_timeseries_to_zarr</span><span class="p">()</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+    <span class="n">ds</span><span class="o">.</span><span class="n">seal_release</span><span class="p">()</span>
+</code></pre></div></td></tr></table></div>
+<ul>
+<li><code>timeout</code> controls how long to wait for an existing lock; <code>0</code> fails fast.</li>
+<li>The lease payload records owner, token, generation, acquisition time and
+  expiry.</li>
+<li>If a process crashes, a later publisher sees a stale lock and raises
+  <code>ReleaseLockError</code>. After confirming no publisher is still running, an
+  administrator must revoke only the specified lock:</li>
+</ul>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span><span class="o">.</span><span class="n">force_unlock_release</span><span class="p">(</span><span class="s2">&quot;2026.12.4&quot;</span><span class="p">)</span>     <span class="c1"># one release build lock</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">force_unlock_staging</span><span class="p">(</span><span class="s2">&quot;build-2026-12-01&quot;</span><span class="p">)</span>  <span class="c1"># one staging build lock</span>
+</code></pre></div></td></tr></table></div>
+<ul>
+<li>Revocation targets the generation inspected by the admin call and never
+  touches another release lock, another staging lock, or a newer generation.
+  There is no dataset pointer lock: the current pointer is changed only by
+  append-only commit CAS, so an old process cannot overwrite a newer commit
+  even if its build lock expired or was taken over. If a seal decision has
+  already won, <code>force_unlock_release()</code>/<code>force_unlock_staging()</code> cannot revoke
+  that decision.</li>
+<li><code>seal_release()</code> revalidates the exact lease generation before preparing
+  <code>sealed.json</code> and again before committing the generation decision. If the
+  lock was revoked or taken over during verification, sealing raises
+  <code>ReleaseLockError</code> and the final id is burned. A pending <code>sealed.json</code> without
+  the matching <code>sealed</code> decision is not promotable; <code>promote_release()</code> rejects
+  burned releases.</li>
+<li>On AWS S3 and MinIO, <code>promote_release()</code> updates the advisory <code>current.json</code>
+  cache with <code>If-Match</code> (or <code>If-None-Match: *</code> when it is absent) and retries
+  on a 412/409 ETag conflict. On Alibaba Cloud OSS it leaves <code>current.json</code>
+  untouched; authoritative reads use the highest commit. <code>current.json</code> is
+  never used as authority once any commit object exists.</li>
+<li><code>publish_lock</code> is available for every release-aware cloud reader. Readers
+  and <code>promote_release()</code> never need a build lock; <code>seal_release()</code> uses the
+  same build lock as the writers (or reuses an outer <code>publish_lock</code>). Normal
+  single-publisher workflows are safe without manual lock handling because the
+  cache writers and <code>seal_release()</code> acquire it themselves.</li>
+</ul>
+<h2 id="release-aware-cloud-zarr-layout">Release-aware cloud Zarr layout<a class="headerlink" href="#release-aware-cloud-zarr-layout" title="Permanent link">&para;</a></h2>
+<p>The release helpers live in <code>hydrodataset.configs.release</code>. The base
+<code>HydroDataset</code> exposes <code>release_id</code> and <code>manifest</code> properties and accepts
+<code>release</code>, <code>read_only</code> and optional <code>storage_options</code> (S3 connection/bucket
+settings), <code>uri</code> binding and explicit <code>attributes_uri</code> / <code>timeseries_uri</code>
+locations. Every cloud Zarr wrapper sets <code>_use_release_versioning = True</code>.
+The base class automatically wraps its <code>cache_attributes_to_zarr</code>,
+<code>cache_timeseries_to_zarr</code>, <code>cache_stations_to_zarr</code> and <code>read_object_ids</code>
+methods: writers acquire the build lock, reserve the final id when needed and
+install manifest/checksum metadata, while <code>seal_release()</code> and
+<code>promote_release()</code> implement the seal decision and pointer steps.
+<code>promote_release()</code> appends an immutable commit and updates the advisory
+<code>current.json</code> cache only on AWS S3/MinIO; OSS consumers read the commit log.
+The base also
+exposes <code>current_revision</code> (the authoritative commit revision) and legacy
+<code>release_id</code> / <code>manifest</code> properties; station listings prefer the release Zarr
+coordinate. Legacy flat Zarr paths also respect the bound prefix
+(<code>s3://&lt;bucket&gt;/&lt;prefix&gt;/zarr/...</code>) and remain a code-level fallback for
+repositories whose datasets have no commits or <code>current.json</code>; they were removed from the
+published bucket.</p>
+<p>The CLI exposes the same <code>--source</code> switch:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span></pre></div></td><td class="code"><div><pre><span></span><code>hydrodataset<span class="w"> </span>config<span class="w">                          </span><span class="c1"># show effective config (secrets masked)</span>
+hydrodataset<span class="w"> </span>resolve<span class="w"> </span>camels_us<span class="w"> </span>--source<span class="w"> </span><span class="nb">local</span>
+hydrodataset<span class="w"> </span>resolve<span class="w"> </span>camels_us<span class="w"> </span>--source<span class="w"> </span>cloud
+hydrodataset<span class="w"> </span>info<span class="w"> </span>camels_us<span class="w"> </span>--source<span class="w"> </span>cloud
+</code></pre></div></td></tr></table></div>
+<blockquote>
+<p><strong>Note</strong>: <code>storage.s3.*</code> contains credentials — never commit it to a repository.</p>
+</blockquote>
+<p>!!! warning "Non-pinned reads on unpublished datasets can write to OSS"
+    A dataset without an existing release pointer can write during a normal
+    non-pinned cloud read. For release-aware readers, cache generation builds a
+    reserved release under the default release id in the current process but
+    does not seal or promote it; other processes will not see it as current
+    until explicit <code>seal_release()</code>/<code>promote_release()</code> (or a staging build)
+    publishes it. This is independent of the wrapper's <code>download</code> flag. Use
+    writable credentials for cache generation or pre-build the stores. An
+    explicit <code>release</code> is strict even without <code>read_only=True</code>; combining it
+    with <code>read_only=True</code> is recommended for all read-only credentials.</p>
+<h3 id="selected-dataset-versions-and-time-scales">Selected dataset versions and time scales<a class="headerlink" href="#selected-dataset-versions-and-time-scales" title="Permanent link">&para;</a></h3>
+<p>The wrappers follow the default dataset releases in aqua-fetch 1.2.1. The
+table below lists representative wrappers, including the multi-scale ones; see
+the README <a href="../#supported-datasets">Supported Datasets</a> table for all 27
+datasets.</p>
+<table>
+<thead>
+<tr>
+<th>Dataset</th>
+<th>Version</th>
+<th>Time scales</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CAMELS-GB</td>
+<td>v2</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+<tr>
+<td>CAMELS-BR</td>
+<td>1.2</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-CL</td>
+<td>2022</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-CH</td>
+<td>0.9</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+<tr>
+<td>CAMELS-COL</td>
+<td>2026</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-DE</td>
+<td>1.1</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+<tr>
+<td>CAMELS-FI</td>
+<td>1.2.0</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-FR</td>
+<td>3.2</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-IND</td>
+<td>2.2</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELS-LUX</td>
+<td>2.1</td>
+<td><code>D</code>, <code>H</code>, <code>15Min</code></td>
+</tr>
+<tr>
+<td>CAMELS-NZ</td>
+<td>release 5</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+<tr>
+<td>CAMELS-US</td>
+<td>v1.2</td>
+<td><code>D</code></td>
+</tr>
+<tr>
+<td>CAMELSH</td>
+<td>6+3+2</td>
+<td><code>H</code></td>
+</tr>
+<tr>
+<td>CAMELSH-KR</td>
+<td>1</td>
+<td><code>H</code></td>
+</tr>
+<tr>
+<td>LamaH-CE</td>
+<td>1.0</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+<tr>
+<td>LamaHIce</td>
+<td>1.5</td>
+<td><code>D</code>, <code>H</code></td>
+</tr>
+</tbody>
+</table>
+<p>Only <code>CamelsNz</code> currently exposes a <code>timestep</code> constructor argument in
+<code>hydrodataset</code>:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds_daily</span> <span class="o">=</span> <span class="n">CamelsNz</span><span class="p">(</span><span class="n">data_path</span><span class="p">)</span>                  <span class="c1"># default: &quot;D&quot;</span>
+<span class="n">ds_hourly</span> <span class="o">=</span> <span class="n">CamelsNz</span><span class="p">(</span><span class="n">data_path</span><span class="p">,</span> <span class="n">timestep</span><span class="o">=</span><span class="s2">&quot;H&quot;</span><span class="p">)</span>   <span class="c1"># explicit hourly request</span>
+</code></pre></div></td></tr></table></div>
+<p>For datasets whose native aqua-fetch class supports a <code>timestep</code> parameter but
+the hydrodataset wrapper does not expose one yet, the wrapper uses its current
+default time scale. Use the native aqua-fetch class directly if you need
+another time scale before wrapper-level support is added.</p>
+<h3 id="after-upgrading-from-an-older-release">After upgrading from an older release<a class="headerlink" href="#after-upgrading-from-an-older-release" title="Permanent link">&para;</a></h3>
+<p>Dataset versions and variable names changed in aqua-fetch 1.2.1. Caches built
+by an older release are not automatically invalidated for every dataset:</p>
+<ul>
+<li>delete the old local <code>*_attributes.nc</code> / <code>*_timeseries.nc</code> caches if the
+  dataset version or schema changed;</li>
+<li>datasets with versioned cache names (for example CAMELS-CH
+  <code>camels_ch_v0.9_*</code> or CAMELS-NZ <code>camels_nz_v5_d_*</code>) use a new cache file
+  automatically, while older caches remain on disk until removed;</li>
+<li>republish affected cloud caches under a new release id, seal and promote the
+  new release, then run <code>verify_release()</code>; do not overwrite a sealed release.
+  Keep the old raw data until the new release is checked.</li>
+</ul>
+<h2 id="exploring-available-data">Exploring Available Data<a class="headerlink" href="#exploring-available-data" title="Permanent link">&para;</a></h2>
+<h3 id="check-available-features">Check Available Features<a class="headerlink" href="#check-available-features" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># List all static (attribute) features</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Static features:&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">available_static_features</span><span class="p">)</span>
+
+<span class="c1"># List all dynamic (timeseries) features</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Dynamic features:&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">available_dynamic_features</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="get-basinstation-ids">Get Basin/Station IDs<a class="headerlink" href="#get-basinstation-ids" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Get all available basin IDs</span>
+<span class="n">basin_ids</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_object_ids</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Total basins: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">basin_ids</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;First 5 basins: </span><span class="si">{</span><span class="n">basin_ids</span><span class="p">[:</span><span class="mi">5</span><span class="p">]</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="reading-data">Reading Data<a class="headerlink" href="#reading-data" title="Permanent link">&para;</a></h2>
+<h3 id="read-static-attributes">Read Static Attributes<a class="headerlink" href="#read-static-attributes" title="Permanent link">&para;</a></h3>
+<p>Static attributes are catchment characteristics that don't change over time:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Read specific attributes for selected basins</span>
+<span class="n">attr_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_attr_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;01013500&quot;</span><span class="p">,</span> <span class="s2">&quot;01022500&quot;</span><span class="p">],</span>  <span class="c1"># Basin IDs</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;area&quot;</span><span class="p">,</span> <span class="s2">&quot;p_mean&quot;</span><span class="p">,</span> <span class="s2">&quot;elev_mean&quot;</span><span class="p">]</span>  <span class="c1"># Attribute names</span>
+<span class="p">)</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="n">attr_data</span><span class="p">)</span>
+<span class="c1"># Output is an xarray.Dataset with dimensions [basin, variable]</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="read-timeseries-data">Read Timeseries Data<a class="headerlink" href="#read-timeseries-data" title="Permanent link">&para;</a></h3>
+<p>Timeseries data includes streamflow, precipitation, temperature, etc.:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span>
+<span class="normal">9</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Read timeseries for specific basins and time period</span>
+<span class="n">ts_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;01013500&quot;</span><span class="p">,</span> <span class="s2">&quot;01022500&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1995-12-31&quot;</span><span class="p">],</span>  <span class="c1"># Start and end dates</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">,</span> <span class="s2">&quot;temperature_max&quot;</span><span class="p">,</span> <span class="s2">&quot;temperature_min&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="n">ts_data</span><span class="p">)</span>
+<span class="c1"># Output is an xarray.Dataset with dimensions [basin, time, variable]</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="advanced-usage">Advanced Usage<a class="headerlink" href="#advanced-usage" title="Permanent link">&para;</a></h2>
+<h3 id="using-multiple-data-sources">Using Multiple Data Sources<a class="headerlink" href="#using-multiple-data-sources" title="Permanent link">&para;</a></h3>
+<p>Some datasets provide the same variable from different sources:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span>
+<span class="normal">18</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset.camels_aus</span><span class="w"> </span><span class="kn">import</span> <span class="n">CamelsAus</span>
+
+<span class="n">ds_aus</span> <span class="o">=</span> <span class="n">CamelsAus</span><span class="p">(</span><span class="n">data_path</span><span class="p">)</span>
+
+<span class="c1"># Use default streamflow source (BOM)</span>
+<span class="n">ts_data_bom</span> <span class="o">=</span> <span class="n">ds_aus</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;A4260522&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1995-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span>  <span class="c1"># Uses default source</span>
+<span class="p">)</span>
+
+<span class="c1"># Explicitly specify GR4J model output</span>
+<span class="n">ts_data_gr4j</span> <span class="o">=</span> <span class="n">ds_aus</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;A4260522&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1995-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">],</span>
+    <span class="n">sources</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;streamflow&quot;</span><span class="p">:</span> <span class="s2">&quot;gr4j&quot;</span><span class="p">}</span>  <span class="c1"># Explicit source selection</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="reading-all-basins">Reading All Basins<a class="headerlink" href="#reading-all-basins" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Read all available basins</span>
+<span class="n">all_basin_ids</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_object_ids</span><span class="p">()</span>
+
+<span class="c1"># Read attributes for all basins</span>
+<span class="n">all_attrs</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_attr_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">all_basin_ids</span><span class="p">,</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;area&quot;</span><span class="p">,</span> <span class="s2">&quot;p_mean&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="selective-basin-filtering">Selective Basin Filtering<a class="headerlink" href="#selective-basin-filtering" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span>
+<span class="normal">18</span>
+<span class="normal">19</span>
+<span class="normal">20</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="c1"># Get all basins</span>
+<span class="n">all_basins</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_object_ids</span><span class="p">()</span>
+
+<span class="c1"># Read areas for all basins</span>
+<span class="n">areas</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_attr_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">all_basins</span><span class="p">,</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;area&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="c1"># Filter basins by area (e.g., &gt; 1000 km²)</span>
+<span class="n">large_basins</span> <span class="o">=</span> <span class="n">all_basins</span><span class="p">[</span><span class="n">areas</span><span class="p">[</span><span class="s1">&#39;area&#39;</span><span class="p">]</span><span class="o">.</span><span class="n">values</span> <span class="o">&gt;</span> <span class="mi">1000</span><span class="p">]</span>
+
+<span class="c1"># Read timeseries only for large basins</span>
+<span class="n">ts_large</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">large_basins</span><span class="o">.</span><span class="n">tolist</span><span class="p">(),</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2000-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="working-with-xarray-datasets">Working with xarray Datasets<a class="headerlink" href="#working-with-xarray-datasets" title="Permanent link">&para;</a></h2>
+<p>hydrodataset returns data as <code>xarray.Dataset</code> objects, which provide powerful data manipulation capabilities:</p>
+<h3 id="basic-operations">Basic Operations<a class="headerlink" href="#basic-operations" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Select specific basin</span>
+<span class="n">basin_data</span> <span class="o">=</span> <span class="n">ts_data</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">basin</span><span class="o">=</span><span class="s2">&quot;01013500&quot;</span><span class="p">)</span>
+
+<span class="c1"># Select time range</span>
+<span class="n">period_data</span> <span class="o">=</span> <span class="n">ts_data</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">time</span><span class="o">=</span><span class="nb">slice</span><span class="p">(</span><span class="s2">&quot;1992-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;1993-12-31&quot;</span><span class="p">))</span>
+
+<span class="c1"># Access specific variable</span>
+<span class="n">streamflow</span> <span class="o">=</span> <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span>
+
+<span class="c1"># Convert to numpy array</span>
+<span class="n">streamflow_array</span> <span class="o">=</span> <span class="n">streamflow</span><span class="o">.</span><span class="n">values</span>
+
+<span class="c1"># Convert to pandas DataFrame</span>
+<span class="n">streamflow_df</span> <span class="o">=</span> <span class="n">streamflow</span><span class="o">.</span><span class="n">to_dataframe</span><span class="p">()</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="computations">Computations<a class="headerlink" href="#computations" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Calculate mean streamflow for each basin</span>
+<span class="n">mean_flow</span> <span class="o">=</span> <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="s2">&quot;time&quot;</span><span class="p">)</span>
+
+<span class="c1"># Calculate annual maximum streamflow</span>
+<span class="n">annual_max</span> <span class="o">=</span> <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="n">time</span><span class="o">=</span><span class="s2">&quot;1Y&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
+
+<span class="c1"># Correlation between variables</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">xarray</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">xr</span>
+<span class="n">correlation</span> <span class="o">=</span> <span class="n">xr</span><span class="o">.</span><span class="n">corr</span><span class="p">(</span>
+    <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">],</span>
+    <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;precipitation&quot;</span><span class="p">],</span>
+    <span class="n">dim</span><span class="o">=</span><span class="s2">&quot;time&quot;</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="integration-with-deep-learning">Integration with Deep Learning<a class="headerlink" href="#integration-with-deep-learning" title="Permanent link">&para;</a></h2>
+<h3 id="converting-to-numpypytorch">Converting to NumPy/PyTorch<a class="headerlink" href="#converting-to-numpypytorch" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span>
+<span class="normal">18</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="c1"># Get timeseries data</span>
+<span class="n">ts_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">basin_ids</span><span class="p">[:</span><span class="mi">10</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2000-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">,</span> <span class="s2">&quot;temperature_max&quot;</span><span class="p">,</span> <span class="s2">&quot;temperature_min&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="c1"># Convert to numpy</span>
+<span class="n">data_np</span> <span class="o">=</span> <span class="n">ts_data</span><span class="o">.</span><span class="n">to_array</span><span class="p">()</span><span class="o">.</span><span class="n">values</span>  <span class="c1"># Shape: (variables, basins, time)</span>
+
+<span class="c1"># Convert to PyTorch tensor</span>
+<span class="n">data_tensor</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">data_np</span><span class="p">)</span><span class="o">.</span><span class="n">float</span><span class="p">()</span>
+
+<span class="c1"># Reshape for deep learning (e.g., [batch, time, features])</span>
+<span class="n">data_dl</span> <span class="o">=</span> <span class="n">data_tensor</span><span class="o">.</span><span class="n">permute</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>  <span class="c1"># [basins, time, variables]</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="creating-trainingtest-splits">Creating Training/Test Splits<a class="headerlink" href="#creating-trainingtest-splits" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Split by time</span>
+<span class="n">train_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">basin_ids</span><span class="p">,</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2005-12-31&quot;</span><span class="p">],</span>  <span class="c1"># Training period</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="n">test_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">basin_ids</span><span class="p">,</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;2006-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2010-12-31&quot;</span><span class="p">],</span>  <span class="c1"># Test period</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="working-across-multiple-datasets">Working Across Multiple Datasets<a class="headerlink" href="#working-across-multiple-datasets" title="Permanent link">&para;</a></h2>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span>
+<span class="normal">14</span>
+<span class="normal">15</span>
+<span class="normal">16</span>
+<span class="normal">17</span>
+<span class="normal">18</span>
+<span class="normal">19</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset.camels_us</span><span class="w"> </span><span class="kn">import</span> <span class="n">CamelsUs</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset.camels_aus</span><span class="w"> </span><span class="kn">import</span> <span class="n">CamelsAus</span>
+
+<span class="c1"># Initialize multiple datasets</span>
+<span class="n">ds_us</span> <span class="o">=</span> <span class="n">CamelsUs</span><span class="p">(</span><span class="n">data_path</span><span class="p">)</span>
+<span class="n">ds_aus</span> <span class="o">=</span> <span class="n">CamelsAus</span><span class="p">(</span><span class="n">data_path</span><span class="p">)</span>
+
+<span class="c1"># Read the same variables from different datasets using standardized names</span>
+<span class="n">us_data</span> <span class="o">=</span> <span class="n">ds_us</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;01013500&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2000-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="n">aus_data</span> <span class="o">=</span> <span class="n">ds_aus</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;A4260522&quot;</span><span class="p">],</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;1990-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2000-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">,</span> <span class="s2">&quot;precipitation&quot;</span><span class="p">]</span>  <span class="c1"># Same variable names!</span>
+<span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="cache-management">Cache Management<a class="headerlink" href="#cache-management" title="Permanent link">&para;</a></h2>
+<h3 id="understanding-the-cache">Understanding the Cache<a class="headerlink" href="#understanding-the-cache" title="Permanent link">&para;</a></h3>
+<p>hydrodataset caches processed data as NetCDF files for faster subsequent access:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># First access: slow (processes raw data and creates cache)</span>
+<span class="n">ts_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>  <span class="c1"># May take minutes</span>
+
+<span class="c1"># Subsequent access: fast (reads from .nc cache)</span>
+<span class="n">ts_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>  <span class="c1"># Instant!</span>
+</code></pre></div></td></tr></table></div>
+<p>With <code>source="cloud"</code>, analysis-ready data is stored as release-versioned Zarr
+on OSS. In the published bucket all 27 release roots are populated
+(<code>camels_us</code> at <code>2027.01.0</code>, the other 26 roots at <code>2026.12.0</code>) and legacy flat
+stores were removed; CAMELS-NZ daily (<code>camels_nz_d</code>) has no cloud cache yet.
+The code retains a legacy flat fallback for repositories whose datasets have
+no commits or <code>current.json</code>; for such unpublished datasets a normal
+non-pinned read may trigger cache generation. For release-aware readers that
+creates a reserved release in the current process without sealing or promoting
+it; a version-pinned/read-only instance never generates anything.</p>
+<h3 id="cloud-zarr-caches">Cloud Zarr Caches<a class="headerlink" href="#cloud-zarr-caches" title="Permanent link">&para;</a></h3>
+<p>When <code>source="cloud"</code>, analysis-ready data is cached as Zarr stores on the bucket:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 1</span>
+<span class="normal"> 2</span>
+<span class="normal"> 3</span>
+<span class="normal"> 4</span>
+<span class="normal"> 5</span>
+<span class="normal"> 6</span>
+<span class="normal"> 7</span>
+<span class="normal"> 8</span>
+<span class="normal"> 9</span>
+<span class="normal">10</span>
+<span class="normal">11</span>
+<span class="normal">12</span>
+<span class="normal">13</span></pre></div></td><td class="code"><div><pre><span></span><code>s3://&lt;bucket&gt;/[prefix/]zarr/&lt;dataset&gt;/
+├── current.json
+├── commits/&lt;revision&gt;.json
+├── staging/&lt;staging_id&gt;/          # resumable build area
+├── releases/&lt;release_id&gt;/
+│   ├── reserved.json
+│   ├── sealed.json                # pending seal record
+│   ├── manifest.json
+│   ├── basins.json
+│   ├── attributes.zarr
+│   ├── timeseries.zarr
+│   └── stations.zarr              # optional (LamaH-CE)
+└── locks/                         # leases, decisions and diagnostics
+</code></pre></div></td></tr></table></div>
+<p>The highest commit under <code>commits/</code> selects the default release, and
+<code>current.json</code> caches it on AWS S3/MinIO (OSS leaves it untouched); an explicit
+<code>release=...</code> pins an immutable one.
+Release stores are built by the cache writers, sealed with <code>seal_release()</code>
+and made current with <code>promote_release()</code> (see <a href="#versioned-and-strictly-read-only-cloud-reads">Versioned and strictly
+read-only cloud
+reads</a>). Legacy flat stores
+<code>zarr/{dataset}_{attributes,timeseries}.zarr</code> are only a code-level fallback
+for repositories whose datasets have no <code>current.json</code>; they were removed from
+the published <code>hydrodataset</code> bucket.</p>
+<h4 id="the-cache__to_zarr-methods">The <code>cache_*_to_zarr</code> methods<a class="headerlink" href="#the-cache__to_zarr-methods" title="Permanent link">&para;</a></h4>
+<p>Every dataset reader implements two methods that build these caches from the
+raw data; LamaH-CE also implements a third for its stream topology:</p>
+<ul>
+<li><code>cache_attributes_to_zarr()</code> — builds the static-attribute Zarr store</li>
+<li><code>cache_timeseries_to_zarr()</code> — builds the timeseries Zarr store</li>
+<li><code>cache_stations_to_zarr()</code> — builds LamaH-CE's <code>stations.zarr</code></li>
+</ul>
+<p>You normally do not call them yourself: a non-pinned first cloud read on a
+dataset without a current release generates the cache automatically. In the
+published bucket all published roots already have releases, so to refresh
+data you must publish a new immutable release id (CAMELS-NZ daily still has no
+cloud cache). Calling the writers with an explicit <code>release</code> is useful for
+<strong>pre-generating</strong> that release (e.g. on a cloud VM):</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hydrodataset</span><span class="w"> </span><span class="kn">import</span> <span class="n">open_dataset</span>
+
+<span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;bull&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+
+<span class="c1"># Pre-generate the next release before it becomes current</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">cache_timeseries_to_zarr</span><span class="p">(</span><span class="n">batch_size</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>   <span class="c1"># batch to bound memory</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+</code></pre></div></td></tr></table></div>
+<p>For large datasets, <code>cache_timeseries_to_zarr</code> on several readers accepts a
+<code>batch_size</code> argument that processes stations in batches to bound memory usage:</p>
+<table>
+<thead>
+<tr>
+<th>Dataset</th>
+<th><code>batch_size</code> default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bull</code></td>
+<td>50</td>
+</tr>
+<tr>
+<td><code>caravan_dk</code></td>
+<td>60</td>
+</tr>
+<tr>
+<td><code>grdc_caravan</code></td>
+<td>200</td>
+</tr>
+<tr>
+<td><code>hysets</code></td>
+<td>200</td>
+</tr>
+<tr>
+<td><code>caravan</code></td>
+<td>300</td>
+</tr>
+<tr>
+<td><code>estreams</code></td>
+<td>500</td>
+</tr>
+<tr>
+<td><code>camelsh</code></td>
+<td>1200</td>
+</tr>
+</tbody>
+</table>
+<p>All other datasets (the CAMELS series, LamaH, Simbi, …) write the full
+timeseries cache in one pass and take no <code>batch_size</code> argument.</p>
+<p>Once published, <code>read_ts_xrdataset</code> / <code>read_attr_xrdataset</code> read directly from
+the release selected by the highest commit (cached in <code>current.json</code> on AWS
+S3/MinIO) or by <code>release=...</code>. A sealed release is never silently overwritten;
+publish a new release id to refresh the data.</p>
+<h4 id="cloud-configuration">Cloud configuration<a class="headerlink" href="#cloud-configuration" title="Permanent link">&para;</a></h4>
+<p>Cloud access requires a <code>storage.s3</code> block in <code>~/hydro_setting.yml</code>
+(<code>bucket</code>, <code>endpoint_url</code>, <code>access_key_id</code>, <code>secret_access_key</code>); see the
+<a href="../#local-vs-cloud-data-access">Local vs Cloud Data Access</a> section of
+the README for the full configuration format.</p>
+<h3 id="regenerating-cache">Regenerating Cache<a class="headerlink" href="#regenerating-cache" title="Permanent link">&para;</a></h3>
+<p>If you need to regenerate the cache (e.g., after data updates):</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Navigate to cache directory (from hydro_setting.yml)</span>
+<span class="nb">cd</span><span class="w"> </span>~/data/cache
+
+<span class="c1"># Remove cache files for CAMELS-US</span>
+rm<span class="w"> </span>camels_us_timeseries.nc
+rm<span class="w"> </span>camels_us_attributes.nc
+
+<span class="c1"># Next Python access will regenerate the cache</span>
+</code></pre></div></td></tr></table></div>
+<p>For cloud releases, never delete or overwrite a component of a published
+release to force a rebuild. Publish a new release id instead:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="n">ds</span> <span class="o">=</span> <span class="n">open_dataset</span><span class="p">(</span><span class="s2">&quot;camels_fr&quot;</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">&quot;cloud&quot;</span><span class="p">,</span> <span class="n">release</span><span class="o">=</span><span class="s2">&quot;2026.12.1&quot;</span><span class="p">)</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">cache_timeseries_to_zarr</span><span class="p">()</span>
+<span class="n">ds</span><span class="o">.</span><span class="n">cache_attributes_to_zarr</span><span class="p">()</span>
+</code></pre></div></td></tr></table></div>
+<p>The new release becomes <code>current</code> only after both required components are
+published, and <code>ds.verify_release()</code> can be used to validate it.</p>
+<h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
+<h3 id="1-start-small-scale-up">1. Start Small, Scale Up<a class="headerlink" href="#1-start-small-scale-up" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span>
+<span class="normal">7</span>
+<span class="normal">8</span>
+<span class="normal">9</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Test with few basins first</span>
+<span class="n">test_basins</span> <span class="o">=</span> <span class="n">basin_ids</span><span class="p">[:</span><span class="mi">5</span><span class="p">]</span>
+<span class="n">test_data</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">read_ts_xrdataset</span><span class="p">(</span>
+    <span class="n">gage_id_lst</span><span class="o">=</span><span class="n">test_basins</span><span class="p">,</span>
+    <span class="n">t_range</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;2000-01-01&quot;</span><span class="p">,</span> <span class="s2">&quot;2000-12-31&quot;</span><span class="p">],</span>
+    <span class="n">var_lst</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span>
+<span class="p">)</span>
+
+<span class="c1"># Once working, scale to full dataset</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="2-check-data-availability">2. Check Data Availability<a class="headerlink" href="#2-check-data-availability" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Always check what&#39;s available before requesting</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">available_dynamic_features</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">available_static_features</span><span class="p">)</span>
+
+<span class="c1"># Check default time range</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">default_t_range</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="3-handle-missing-data">3. Handle Missing Data<a class="headerlink" href="#3-handle-missing-data" title="Permanent link">&para;</a></h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">1</span>
+<span class="normal">2</span>
+<span class="normal">3</span>
+<span class="normal">4</span>
+<span class="normal">5</span>
+<span class="normal">6</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="c1"># Check for NaN values</span>
+<span class="n">has_nan</span> <span class="o">=</span> <span class="n">ts_data</span><span class="p">[</span><span class="s2">&quot;streamflow&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">isnull</span><span class="p">()</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+
+<span class="c1"># Fill or drop NaN values</span>
+<span class="n">filled_data</span> <span class="o">=</span> <span class="n">ts_data</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">dropped_data</span> <span class="o">=</span> <span class="n">ts_data</span><span class="o">.</span><span class="n">dropna</span><span class="p">(</span><span class="n">dim</span><span class="o">=</span><span class="s2">&quot;time&quot;</span><span class="p">)</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Explore the <a href="../api/hydrodataset/">API Reference</a> for detailed method documentation</li>
+<li>Check the <a href="../faq/">FAQ</a> for common questions and troubleshooting</li>
+<li>See <a href="https://github.com/OuyangWenyu/hydrodataset/tree/main/examples">examples</a> in the repository</li>
+<li>Integrate with <a href="https://github.com/OuyangWenyu/torchhydro">torchhydro</a> for deep learning workflows</li>
+</ul>
+
+
+
+
+
+
+
+  
+    
+  
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    2027-01-02
+  </span>
+
+    
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      <script id="__config" type="application/json">{"base": "..", "features": ["navigation.instant", "search.highlight"], "search": "../assets/javascripts/workers/search.973d3a69.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.f55a23d4.min.js"></script>
+      
+    
+  </body>
+</html>
